@@ -151,6 +151,8 @@ def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple
         if (left_num is None and right_num is None) or (left_num is not None and right_num is not None):
             # if both sides are parameters, try to use the VariableConstraints
             variable_supported_operators = ["+", "*"]
+            if "-" in restriction or any(op not in variable_supported_operators for op in unique_operators):
+                return None
             # variables = [s.strip() for s in list(left + right) if s not in variable_supported_operators]
             variables = re.findall(regex_match_variable, restriction)
 

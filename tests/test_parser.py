@@ -191,3 +191,37 @@ def test_extract_operators():
         assert (
             extract_operators(expr) == solution
         ), f"Failed for expression {expr}: expected {solution}, got {extract_operators(expr)}"
+
+
+def test_variable_constraints_with_unsupported_operators():
+    import itertools
+
+    from constraint import Problem
+
+    domains = {"a": [-1, 0, 1, 2], "b": [0, 1, 2], "c": [-1, 0, 1], "d": [0, 1, 2, 3]}
+    for restriction in [
+        "a + b - c == d",
+        "d == a + b - c",
+        "d >= a - b + c",
+        "a ** b == d",
+        "d <= a ** b",
+        "-a + b == c",
+        "a + b == -c",
+        "a * -b == d",
+        "a >= -b",
+    ]:
+        compiled = compile_to_constraints([restriction], domains, picklable=False)
+        assert isinstance(compiled[0][0], FunctionConstraint), restriction
+
+        problem = Problem()
+        for name, values in domains.items():
+            problem.addVariable(name, values)
+        problem.addConstraint(restriction)
+        names = list(domains)
+        expected = {
+            values
+            for values in itertools.product(*domains.values())
+            if eval(restriction, {}, dict(zip(names, values)))
+        }
+        actual = {tuple(solution[name] for name in names) for solution in problem.getSolutions()}
+        assert actual == expected, restriction
