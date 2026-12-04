@@ -441,9 +441,15 @@ class VariableExactSumConstraint(Constraint):
         if multipliers:
             for var, multiplier in zip(self.sum_vars, multipliers):
                 domain = domains[var]
+                others_min = sum(min(value * m for value in domains[v]) for v, m in zip(self.sum_vars, multipliers) if v != var)  # noqa: E501
+                others_max = sum(max(value * m for value in domains[v]) for v, m in zip(self.sum_vars, multipliers) if v != var)  # noqa: E501
                 for value in domain[:]:
-                    if value * multiplier > max(domains[self.target_var]):
+                    if value * multiplier + others_min > max(domains[self.target_var]):
                         domain.remove(value)
+                    if value * multiplier + others_max < min(domains[self.target_var]):
+                        domain.remove(value)
+                if not domain:
+                    return
         else:
             for var in self.sum_vars:
                 domain = domains[var]
@@ -470,6 +476,7 @@ class VariableExactSumConstraint(Constraint):
                 if var in assignments:
                     sum_value += assignments[var] * multiplier
                 else:
+                    sum_value += min(value * multiplier for value in domains[var])  # use min value if not assigned
                     missing = True
         else:
             for var in self.sum_vars:
@@ -491,9 +498,10 @@ class VariableExactSumConstraint(Constraint):
                     if var not in assignments:
                         domain = domains[var]
                         if multipliers:
+                            multiplier = multipliers[self.sum_vars.index(var)]
+                            temp_sum = sum_value - min(value * multiplier for value in domain)
                             for value in domain[:]:
-                                temp_sum = sum_value + (value * multipliers[self.sum_vars.index(var)])
-                                if temp_sum > target_value:
+                                if temp_sum + value * multiplier > target_value:
                                     domain.hideValue(value)
                         else:
                             temp_sum = sum_value - min(domain)  # sum_value already includes min for unassigned vars
