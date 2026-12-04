@@ -182,3 +182,50 @@ def test_variable_sum_constraints_with_multipliers():
             actual = {(solution["x"], solution["y"]) for solution in problem.getSolutions()}
             assert actual == expected, (constraint_cls.__name__, multipliers)
 
+
+
+def test_sum_constraints_with_emptied_domain():
+    """Fixed-bound sum constraints must not fail when a domain is emptied before their preprocessing."""
+    from constraint import ExactSumConstraint, InSetConstraint, MaxSumConstraint, MinSumConstraint
+
+    for sum_constraint in [ExactSumConstraint(3), MinSumConstraint(3), MaxSumConstraint(3)]:
+        problem = constraint.Problem()
+        problem.addVariables(["a", "b"], [1, 2])
+        problem.addConstraint(InSetConstraint([5]), ["a"])
+        problem.addConstraint(sum_constraint, ["a", "b"])
+        assert problem.getSolutions() == []
+
+    for sum_constraint in [ExactSumConstraint(10), MinSumConstraint(10), MaxSumConstraint(-10)]:
+        problem = constraint.Problem()
+        problem.addVariable("a", [1, 2])
+        problem.addConstraint(sum_constraint, ["a"])
+        assert problem.getSolutions() == []
+
+    problem = constraint.Problem()
+    problem.addVariables(["a", "b"], [1, 2])
+    problem.addConstraint(InSetConstraint([5]), ["a"])
+    problem.addConstraint("a + b == 3")
+    assert problem.getSolutions() == []
+
+    variable_constraints = [
+        constraint.VariableExactSumConstraint("c", ["a", "b"]),
+        constraint.VariableMinSumConstraint("c", ["a", "b"]),
+        constraint.VariableMaxSumConstraint("c", ["a", "b"]),
+        constraint.VariableExactProdConstraint("c", ["a", "b"]),
+        constraint.VariableMinProdConstraint("c", ["a", "b"]),
+        constraint.VariableMaxProdConstraint("c", ["a", "b"]),
+    ]
+    for variable_constraint in variable_constraints:
+        problem = constraint.Problem()
+        problem.addVariables(["a", "b", "c"], [1, 2])
+        problem.addConstraint(InSetConstraint([5]), ["c"])
+        problem.addConstraint(variable_constraint, ["a", "b", "c"])
+        assert problem.getSolutions() == []
+
+    problem = constraint.Problem()
+    problem.addVariable("c", [-1])
+    problem.addVariable("a", [2])
+    problem.addVariable("b", [0.5])
+    problem.addVariable("d", [-2, -1, 2])
+    problem.addConstraint(constraint.VariableExactSumConstraint("c", ["a", "b", "d"]))
+    assert problem.getSolutions() == []
