@@ -182,3 +182,24 @@ def test_variable_sum_constraints_with_multipliers():
             actual = {(solution["x"], solution["y"]) for solution in problem.getSolutions()}
             assert actual == expected, (constraint_cls.__name__, multipliers)
 
+
+
+def test_variable_exact_sum_constraint_with_multipliers():
+    """VariableExactSumConstraint with multipliers must keep solutions whose weighted terms are negative."""
+    import itertools
+
+    from constraint import BacktrackingSolver, OptimizedBacktrackingSolver, RecursiveBacktrackingSolver, VariableExactSumConstraint
+
+    values = [-2, -1, 0, 0.5, 1, 2]
+    for multipliers in [(1, 1, 1), (2, 1, 1), (1, -2, 1), (-1, -1, 1), (0.5, -1, 1)]:
+        expected = {
+            (x, y, c)
+            for x, y, c in itertools.product(values, repeat=3)
+            if x * multipliers[0] + y * multipliers[1] == c
+        }
+        for solver in [BacktrackingSolver(), BacktrackingSolver(forwardcheck=False), OptimizedBacktrackingSolver(), RecursiveBacktrackingSolver()]:  # noqa: E501
+            problem = constraint.Problem(solver)
+            problem.addVariables(["x", "y", "c"], values)
+            problem.addConstraint(VariableExactSumConstraint("c", ["x", "y"], multipliers=list(multipliers)))
+            actual = {(s["x"], s["y"], s["c"]) for s in problem.getSolutions()}
+            assert actual == expected, (multipliers, type(solver).__name__)
