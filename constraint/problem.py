@@ -51,6 +51,7 @@ class Problem:
             >>>
         """
         del self._constraints[:]
+        self._str_constraints.clear()
         self._variables.clear()
 
     def setSolver(self, solver):

@@ -27,6 +27,17 @@ def test_addVariable_support_domain_subclasses():
     assert solution in possible_solutions
 
 
+def test_reset_clears_string_constraints():
+    problem = Problem()
+    problem.addVariables(["x", "y"], [0, 1])
+    problem.addConstraint("x != y")
+    assert len(problem.getSolutions()) == 2
+
+    problem.reset()
+    problem.addVariables(["x", "y"], [0, 1])
+    assert len(problem.getSolutions()) == 4
+
+
 def test_addVariable_string_constraint():
     problem = Problem()
     problem.addVariable("x", [0, 1])
