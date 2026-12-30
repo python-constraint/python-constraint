@@ -316,6 +316,8 @@ class ExactSumConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
         multipliers = self._multipliers if self._multipliers else [1] * len(variables)
         exactsum = self._exactsum
         self._var_min = { variable: (max if multiplier < 0 else min)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
@@ -435,6 +437,8 @@ class VariableExactSumConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict):     # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
 
         multipliers = self._multipliers
 
@@ -460,6 +464,8 @@ class VariableExactSumConstraint(Constraint):
                         domain.remove(value)
                     if value + others_max < min(domains[self.target_var]):
                         domain.remove(value)
+                if not domain:
+                    return
 
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):      # noqa: D102
         multipliers = self._multipliers
@@ -546,6 +552,8 @@ class MinSumConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
         multipliers = self._multipliers if self._multipliers else [1] * len(variables)
         self._var_max = { variable: (min if multiplier < 0 else max)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
 
@@ -625,6 +633,8 @@ class VariableMinSumConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict):     # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
 
         multipliers = self._multipliers
 
@@ -635,6 +645,8 @@ class VariableMinSumConstraint(Constraint):
                 for value in domain[:]:
                     if value + others_max < min(domains[self.target_var]):
                         domain.remove(value)
+                if not domain:
+                    return
 
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):      # noqa: D102
         multipliers = self._multipliers
@@ -696,6 +708,8 @@ class MaxSumConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
         multipliers = self._multipliers if self._multipliers else [1] * len(variables)
         maxsum = self._maxsum
         self._var_min = { variable: (max if multiplier < 0 else min)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
@@ -804,6 +818,8 @@ class VariableMaxSumConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict):     # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
 
         multipliers = self._multipliers
 
@@ -814,6 +830,8 @@ class VariableMaxSumConstraint(Constraint):
                 for value in domain[:]:
                     if value + others_min > max(domains[self.target_var]):
                         domain.remove(value)
+                if not domain:
+                    return
 
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):      # noqa: D102
         multipliers = self._multipliers
@@ -982,6 +1000,8 @@ class VariableExactProdConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
 
         target_domain = domains[self.target_var]
         target_min = min(target_domain)
@@ -1140,6 +1160,8 @@ class VariableMinProdConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
         target_dom = domains[self.target_var]
         t_min = min(target_dom)
 
@@ -1327,6 +1349,8 @@ class VariableMaxProdConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
         target_dom = domains[self.target_var]
         t_max = max(target_dom)
 
