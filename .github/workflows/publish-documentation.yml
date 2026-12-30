@@ -25,3 +25,5 @@ jobs:
         steps:
             - id: deployment
               uses: sphinx-notes/pages@v3
+              with:
+                  python_version: "3.13" # Sphinx 9.2 needs at least 3.13, the action uses 3.12 by default
