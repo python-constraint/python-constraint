@@ -27,6 +27,16 @@ def test_addVariable_support_domain_subclasses():
     assert solution in possible_solutions
 
 
+def test_ordered_solutions_with_one_requested_variable():
+    problem = Problem()
+    problem.addVariable("x", [1])
+    problem.addVariable("y", [2])
+
+    assert problem.getSolutionsOrderedList() == [(1, 2)]
+    assert problem.getSolutionsOrderedList(order=["y", "x"]) == [(2, 1)]
+    assert problem.getSolutionsOrderedList(order=["y"]) == [(2,)]
+
+
 def test_reset_clears_string_constraints():
     problem = Problem()
     problem.addVariables(["x", "y"], [0, 1])

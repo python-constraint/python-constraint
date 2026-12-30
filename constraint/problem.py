@@ -239,8 +239,10 @@ class Problem:
     def getSolutionsOrderedList(self, order: list[str] = None) -> list[tuple]:
         """Returns the solutions as a list of tuples, with each solution tuple ordered according to `order`."""
         solutions: list[dict] = self.getSolutions()
-        if order is None or len(order) == 1:
+        if order is None:
             return list(tuple(solution.values()) for solution in solutions)
+        if len(order) == 1:
+            return [(solution[order[0]],) for solution in solutions]
         get_in_order = itemgetter(*order)
         return list(get_in_order(params) for params in solutions)
 
