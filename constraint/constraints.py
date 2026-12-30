@@ -308,6 +308,8 @@ class ExactSumConstraint(Constraint):
                 summed to be checked
         """
         self._exactsum = exactsum
+        self._lower_bound = exactsum
+        self._upper_bound = exactsum
         self._multipliers = multipliers
         self._var_max = {}
         self._var_min = {}
@@ -315,8 +317,12 @@ class ExactSumConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
         multipliers = self._multipliers if self._multipliers else [1] * len(variables)
-        exactsum = self._exactsum
+        tolerance = rounding_tolerance(variables, domains, multipliers)
+        self._lower_bound = lower_bound = self._exactsum - tolerance
+        self._upper_bound = upper_bound = self._exactsum + tolerance
         self._var_min = { variable: (max if multiplier < 0 else min)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
         self._var_max = { variable: (min if multiplier < 0 else max)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
 
@@ -326,9 +332,9 @@ class ExactSumConstraint(Constraint):
             other_vars_min = sum_other_vars(variables, variable, self._var_min)
             other_vars_max = sum_other_vars(variables, variable, self._var_max)
             for value in domain[:]:
-                if value * multiplier + other_vars_min > exactsum:
+                if value * multiplier + other_vars_min > upper_bound:
                     domain.remove(value)
-                if value * multiplier + other_vars_max < exactsum:
+                if value * multiplier + other_vars_max < lower_bound:
                     domain.remove(value)
 
         # recalculate the min and max after pruning
@@ -339,6 +345,8 @@ class ExactSumConstraint(Constraint):
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):    # noqa: D102
         multipliers = self._multipliers
         exactsum = self._exactsum
+        lower_bound = self._lower_bound
+        upper_bound = self._upper_bound
         sum = 0
         min_sum_missing = 0
         max_sum_missing = 0
@@ -354,16 +362,16 @@ class ExactSumConstraint(Constraint):
                     missing = True
                     if self._var_is_negative[variable]:
                         missing_negative = True
-            if isinstance(sum, float):
+            if not missing and isinstance(sum, float):
                 sum = round(sum, 10)
-            if sum + min_sum_missing > exactsum or sum + max_sum_missing < exactsum:
+            if sum + min_sum_missing > upper_bound or sum + max_sum_missing < lower_bound:
                 return False
             if forwardcheck and missing and not missing_negative:
                 for variable, multiplier in zip(variables, multipliers):
                     if variable not in assignments:
                         domain = domains[variable]
                         for value in domain[:]:
-                            if sum + value * multiplier > exactsum:
+                            if sum + value * multiplier > upper_bound:
                                 domain.hideValue(value)
                         if not domain:
                             return False
@@ -377,21 +385,21 @@ class ExactSumConstraint(Constraint):
                     missing = True
                     if self._var_is_negative[variable]:
                         missing_negative = True
-            if isinstance(sum, float):
+            if not missing and isinstance(sum, float):
                 sum = round(sum, 10)
-            if sum + min_sum_missing > exactsum or sum + max_sum_missing < exactsum:
+            if sum + min_sum_missing > upper_bound or sum + max_sum_missing < lower_bound:
                 return False
             if forwardcheck and missing and not missing_negative:
                 for variable in variables:
                     if variable not in assignments:
                         domain = domains[variable]
                         for value in domain[:]:
-                            if sum + value > exactsum:
+                            if sum + value > upper_bound:
                                 domain.hideValue(value)
                         if not domain:
                             return False
         if missing:
-            return sum + min_sum_missing <= exactsum and sum + max_sum_missing >= exactsum
+            return True
         else:
             return sum == exactsum
 
@@ -434,15 +442,23 @@ class VariableExactSumConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict):     # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
 
         multipliers = self._multipliers
 
         if multipliers:
             for var, multiplier in zip(self.sum_vars, multipliers):
                 domain = domains[var]
+                others_min = sum(min(value * m for value in domains[v]) for v, m in zip(self.sum_vars, multipliers) if v != var)  # noqa: E501
+                others_max = sum(max(value * m for value in domains[v]) for v, m in zip(self.sum_vars, multipliers) if v != var)  # noqa: E501
                 for value in domain[:]:
-                    if value * multiplier > max(domains[self.target_var]):
+                    if value * multiplier + others_min > max(domains[self.target_var]):
                         domain.remove(value)
+                    if value * multiplier + others_max < min(domains[self.target_var]):
+                        domain.remove(value)
+                if not domain:
+                    return
         else:
             for var in self.sum_vars:
                 domain = domains[var]
@@ -453,6 +469,8 @@ class VariableExactSumConstraint(Constraint):
                         domain.remove(value)
                     if value + others_max < min(domains[self.target_var]):
                         domain.remove(value)
+                if not domain:
+                    return
 
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):      # noqa: D102
         multipliers = self._multipliers
@@ -469,6 +487,7 @@ class VariableExactSumConstraint(Constraint):
                 if var in assignments:
                     sum_value += assignments[var] * multiplier
                 else:
+                    sum_value += min(value * multiplier for value in domains[var])  # use min value if not assigned
                     missing = True
         else:
             for var in self.sum_vars:
@@ -490,9 +509,10 @@ class VariableExactSumConstraint(Constraint):
                     if var not in assignments:
                         domain = domains[var]
                         if multipliers:
+                            multiplier = multipliers[self.sum_vars.index(var)]
+                            temp_sum = sum_value - min(value * multiplier for value in domain)
                             for value in domain[:]:
-                                temp_sum = sum_value + (value * multipliers[self.sum_vars.index(var)])
-                                if temp_sum > target_value:
+                                if temp_sum + value * multiplier > target_value:
                                     domain.hideValue(value)
                         else:
                             temp_sum = sum_value - min(domain)  # sum_value already includes min for unassigned vars
@@ -532,12 +552,16 @@ class MinSumConstraint(Constraint):
                 summed to be checked
         """
         self._minsum = minsum
+        self._lower_bound = minsum
         self._multipliers = multipliers
         self._var_max = {}
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
         multipliers = self._multipliers if self._multipliers else [1] * len(variables)
+        self._lower_bound = lower_bound = self._minsum - rounding_tolerance(variables, domains, multipliers)
         self._var_max = { variable: (min if multiplier < 0 else max)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
 
         # preprocess the domains to remove values that cannot contribute to the minimum sum
@@ -545,7 +569,7 @@ class MinSumConstraint(Constraint):
             domain = domains[variable]
             others_max = sum_other_vars(variables, variable, self._var_max)
             for value in domain[:]:
-                if value * multiplier + others_max < self._minsum:
+                if value * multiplier + others_max < lower_bound:
                     domain.remove(value) 
                 
         # recalculate the max after pruning
@@ -572,9 +596,9 @@ class MinSumConstraint(Constraint):
                     max_sum_missing += self._var_max[variable]
                     missing = True
 
-        if isinstance(sum, float):
+        if not missing and isinstance(sum, float):
             sum = round(sum, 10)
-        if sum + max_sum_missing < minsum:
+        if sum + max_sum_missing < self._lower_bound:
             return False
         return sum >= minsum or missing
 
@@ -616,6 +640,8 @@ class VariableMinSumConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict):     # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
 
         multipliers = self._multipliers
 
@@ -626,6 +652,8 @@ class VariableMinSumConstraint(Constraint):
                 for value in domain[:]:
                     if value + others_max < min(domains[self.target_var]):
                         domain.remove(value)
+                if not domain:
+                    return
 
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):      # noqa: D102
         multipliers = self._multipliers
@@ -681,14 +709,17 @@ class MaxSumConstraint(Constraint):
                 summed to be checked
         """
         self._maxsum = maxsum
+        self._upper_bound = maxsum
         self._multipliers = multipliers
         self._var_min = {}
         self._var_is_negative = {}
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
         multipliers = self._multipliers if self._multipliers else [1] * len(variables)
-        maxsum = self._maxsum
+        self._upper_bound = upper_bound = self._maxsum + rounding_tolerance(variables, domains, multipliers)
         self._var_min = { variable: (max if multiplier < 0 else min)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
         
         # preprocess the domains to remove values that cannot contribute to the sum
@@ -696,7 +727,7 @@ class MaxSumConstraint(Constraint):
             domain = domains[variable]
             other_vars_min = sum_other_vars(variables, variable, self._var_min)
             for value in domain[:]:
-                if value * multiplier + other_vars_min > maxsum:
+                if value * multiplier + other_vars_min > upper_bound:
                     domain.remove(value)
 
         # recalculate the min after pruning
@@ -705,7 +736,7 @@ class MaxSumConstraint(Constraint):
 
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):  # noqa: D102
         multipliers = self._multipliers
-        maxsum = self._maxsum
+        upper_bound = self._upper_bound
         sum = 0
         min_sum_missing = 0
         missing = False
@@ -719,16 +750,16 @@ class MaxSumConstraint(Constraint):
                     missing = True
                     if self._var_is_negative[variable]:
                         missing_negative = True
-            if isinstance(sum, float):
+            if not missing and isinstance(sum, float):
                 sum = round(sum, 10)
-            if sum + min_sum_missing > maxsum:
+            if sum + min_sum_missing > upper_bound:
                 return False
             if forwardcheck and missing and not missing_negative:
                 for variable, multiplier in zip(variables, multipliers):
                     if variable not in assignments:
                         domain = domains[variable]
                         for value in domain[:]:
-                            if sum + value * multiplier > maxsum:
+                            if sum + value * multiplier > upper_bound:
                                 domain.hideValue(value)
                         if not domain:
                             return False
@@ -741,20 +772,20 @@ class MaxSumConstraint(Constraint):
                     missing = True
                     if self._var_is_negative[variable]:
                         missing_negative = True
-            if isinstance(sum, float):
+            if not missing and isinstance(sum, float):
                 sum = round(sum, 10)
-            if sum + min_sum_missing > maxsum:
+            if sum + min_sum_missing > upper_bound:
                 return False
             if forwardcheck and missing and not missing_negative:
                 for variable in variables:
                     if variable not in assignments:
                         domain = domains[variable]
                         for value in domain[:]:
-                            if sum + value > maxsum:
+                            if sum + value > upper_bound:
                                 domain.hideValue(value)
                         if not domain:
                             return False
-        return True
+        return missing or sum <= self._maxsum
 
 
 class VariableMaxSumConstraint(Constraint):
@@ -795,6 +826,8 @@ class VariableMaxSumConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict):     # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
 
         multipliers = self._multipliers
 
@@ -805,6 +838,8 @@ class VariableMaxSumConstraint(Constraint):
                 for value in domain[:]:
                     if value + others_min > max(domains[self.target_var]):
                         domain.remove(value)
+                if not domain:
+                    return
 
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):      # noqa: D102
         multipliers = self._multipliers
@@ -875,14 +910,14 @@ class ExactProdConstraint(Constraint):
                     return
                 variable_with_lt1 = variable
 
-        # prune the associated variables of values > exactprod
+        # Only nonnegative values cannot decrease when multiplied by the other factors >= 1.
         exactprod = self._exactprod
         for variable in variables:
             if variable_with_lt1 is not None and variable_with_lt1 != variable:
                 continue
             domain = domains[variable]
             for value in domain[:]:
-                if value > exactprod:
+                if value >= 0 and value > exactprod:
                     domain.remove(value)
                 elif value == 0 and exactprod != 0:
                     domain.remove(value)
@@ -905,14 +940,15 @@ class ExactProdConstraint(Constraint):
                     missing_lt1.append(variable)
         if isinstance(prod, float):
             prod = round(prod, 10)
-        if (not missing and prod != exactprod) or (len(missing_lt1) == 0 and prod > exactprod):
+        if (not missing and prod != exactprod) or (not missing_lt1 and prod >= 0 and prod > exactprod):
             return False
+        # A candidate can only be pruned when every other missing factor is at least one.
         if forwardcheck:
             for variable in variables:
-                if variable not in assignments and (variable not in missing_lt1 or len(missing_lt1) == 1):
+                if variable not in assignments and (not missing_lt1 or missing_lt1 == [variable]):
                     domain = domains[variable]
                     for value in domain[:]:
-                        if prod * value > exactprod:
+                        if prod * value >= 0 and prod * value > exactprod:
                             domain.hideValue(value)
                     if not domain:
                         return False
@@ -965,6 +1001,8 @@ class VariableExactProdConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
 
         target_domain = domains[self.target_var]
         target_min = min(target_domain)
@@ -1087,6 +1125,8 @@ class VariableMinProdConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
         target_dom = domains[self.target_var]
         t_min = min(target_dom)
 
@@ -1177,14 +1217,14 @@ class MaxProdConstraint(Constraint):
                     return
                 variable_with_lt1 = variable
 
-        # prune the associated variables of values > maxprod
+        # Only nonnegative values cannot decrease when multiplied by the other factors >= 1.
         maxprod = self._maxprod
         for variable in variables:
             if variable_with_lt1 is not None and variable_with_lt1 != variable:
                 continue
             domain = domains[variable]
             for value in domain[:]:
-                if value > maxprod:
+                if value >= 0 and value > maxprod:
                     domain.remove(value)
                 elif value == 0 and maxprod < 0:
                     domain.remove(value)
@@ -1207,14 +1247,15 @@ class MaxProdConstraint(Constraint):
                     missing_lt1.append(variable)
         if isinstance(prod, float):
             prod = round(prod, 10)
-        if (not missing or len(missing_lt1) == 0) and prod > maxprod:
+        if (not missing or (not missing_lt1 and prod >= 0)) and prod > maxprod:
             return False
+        # A candidate can only be pruned when every other missing factor is at least one.
         if forwardcheck:
             for variable in variables:
-                if variable not in assignments and (variable not in missing_lt1 or len(missing_lt1) == 1):
+                if variable not in assignments and (not missing_lt1 or missing_lt1 == [variable]):
                     domain = domains[variable]
                     for value in domain[:]:
-                        if prod * value > maxprod:
+                        if prod * value >= 0 and prod * value > maxprod:
                             domain.hideValue(value)
                     if not domain:
                         return False
@@ -1250,6 +1291,8 @@ class VariableMaxProdConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
+        if any(not domains[variable] for variable in variables):
+            return
         target_dom = domains[self.target_var]
         t_max = max(target_dom)
 
@@ -1492,6 +1535,12 @@ class SomeNotInSetConstraint(Constraint):
 
 
 # Utility functions
+
+def rounding_tolerance(variables: Sequence, domains: dict, multipliers: Sequence) -> int | float:
+    """Margin for pruning on sums of floats, as only complete sums are rounded (to 10 decimals) before comparing."""
+    number_lists = (multipliers, *(domains[variable] for variable in variables))
+    return 1e-10 if any(isinstance(number, float) for values in number_lists for number in values) else 0
+
 
 def sum_other_vars(variables: Sequence, variable, values: dict):
     """Calculate the sum of the given values of all other variables."""

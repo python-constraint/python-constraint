@@ -1,4 +1,5 @@
-# This workflow will use Nox to run tests and lint for the supported Python versions, and upload the test coverage data.
+# This workflow uses Nox to lint and to run the tests for each supported Python version in parallel.
+# It also stores the benchmark results and uploads the test coverage data.
 
 name: Build & Test
 
@@ -11,20 +12,47 @@ on:
         paths:
             - "constraint/**"
             - "tests/**"
+            - "examples/**"
             - "cythonize_build.py"
             - "noxfile.py"
             - "pyproject.toml"
             - ".github/workflows/build-test-python-package.yml"
 
 permissions:
-    # deployments permission to deploy GitHub pages website
-    deployments: write
-    # contents permission to update benchmark contents in gh-pages branch
-    contents: write
+    contents: read
+
+env:
+    # the Python version of which the benchmark results are stored and compared between runs
+    BENCHMARK_PYTHON: "3.14"
+    # the Python version that reports coverage, must be the last version in the Noxfile (it runs the pure-Python tests)
+    COVERAGE_PYTHON: "3.15"
 
 jobs:
-    build:
+    lint:
         runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - name: Setup Python
+              uses: actions/setup-python@v7
+              with:
+                  python-version: "3.15"
+            - run: python -m pip install nox
+            - run: nox -s lint
+
+    test:
+        name: test (Python ${{ matrix.python }})
+        runs-on: ubuntu-latest
+        permissions:
+            # deployments permission to deploy GitHub pages website
+            deployments: write
+            # contents permission to update benchmark contents in gh-pages branch
+            contents: write
+        strategy:
+            # let the other Python versions finish when one fails, to see which versions are affected
+            fail-fast: false
+            matrix:
+                # when changing the Python versions, also change them in the Noxfile, pyproject.toml and the other workflows
+                python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         steps:
             - uses: actions/checkout@v7
               with:
@@ -32,20 +60,22 @@ jobs:
             - name: Setup Python
               uses: actions/setup-python@v7
               with:
-                  python-version: 3.15
+                  python-version: ${{ matrix.python }}
             - name: Download previous benchmark data
+              if: matrix.python == env.BENCHMARK_PYTHON
               uses: actions/cache@v6
               with:
                   path: ./cache
-                  key: ${{ runner.os }}-benchmark
-            - uses: fjwillemsen/setup-nox2@v4
-            - run: |
-                  nox -- ${{ runner.os }}
+                  key: ${{ runner.os }}-benchmark-${{ github.run_id }}
+                  restore-keys: ${{ runner.os }}-benchmark-
+            - run: python -m pip install nox
+            - run: nox -s "tests-${{ matrix.python }}" -- ${{ runner.os }}
             - name: Store benchmark result
+              if: matrix.python == env.BENCHMARK_PYTHON
               uses: benchmark-action/github-action-benchmark@v1
               with:
                   tool: "pytest"
-                  output-file-path: .benchmarks/benchmark_${{ runner.os }}_3.14.json
+                  output-file-path: .benchmarks/benchmark_${{ runner.os }}_${{ matrix.python }}.json
                   external-data-json-path: ./cache/benchmark-data.json
                   fail-on-alert: true
                   # GitHub API token to make a commit comment
@@ -54,8 +84,20 @@ jobs:
                   summary-always: true
                   #   alert-comment-cc-users: '@fjwillemsen' mention a GitHub user in the comment
             - name: Report to Coveralls
+              if: matrix.python == env.COVERAGE_PYTHON
               uses: coverallsapp/github-action@v2
               with:
                   file: coverage.xml
                   format: cobertura
                   fail-on-error: false
+
+    # single job that summarizes the result of all jobs above, so one status check can be required
+    build:
+        if: always()
+        needs: [lint, test]
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check that linting and all tests succeeded
+              run: |
+                  test "${{ needs.lint.result }}" = "success"
+                  test "${{ needs.test.result }}" = "success"

@@ -11,9 +11,6 @@ from constraint import (
     MinProdConstraint,
     MaxProdConstraint,
     VariableExactSumConstraint,
-    VariableExactProdConstraint,
-    VariableMinProdConstraint,
-    VariableMaxProdConstraint,
 )
 from constraint.parser import extract_operators, is_or_evals_to_number
 from collections.abc import Iterable
@@ -69,9 +66,9 @@ def test_compile_to_constraints():
         "100-y >= x",  # MaxSumConstraint
         "100 == x-y",  # FunctionConstraint
         "x / y == 100",  # FunctionConstraint
-        "x / y == x",  # VariableExactProdConstraint
-        "x / y <= x",  # VariableMinProdConstraint
-        "x / y >= x",  # VariableMaxProdConstraint
+        "x / y == x",  # FunctionConstraint
+        "x / y <= x",  # FunctionConstraint
+        "x / y >= x",  # FunctionConstraint
         "50 <= x * y < 100",  # becomes splitted MinProdConstraint and MaxProdConstraint
     ]
     expected_constraint_types = [
@@ -86,10 +83,10 @@ def test_compile_to_constraints():
         MinSumConstraint,
         MaxSumConstraint,  # with rewriting "100-y >= x" becomes "100 >= x+y"
         FunctionConstraint,  # TODO should be VariableExactSumConstraint after Roadmap point 1 is implemented # with rewriting "100 == x-y" becomes "100+y == x"
-        FunctionConstraint,  # TODO should be VariableExactSumConstraint after Roadmap point 1 is implemented # with rewriting "x / y == 100" becomes "x==100 * y"
-        VariableExactProdConstraint,
-        VariableMinProdConstraint,
-        VariableMaxProdConstraint,
+        FunctionConstraint,  # Division keeps its original Python semantics.
+        FunctionConstraint,
+        FunctionConstraint,
+        FunctionConstraint,
         MinProdConstraint,
         MaxProdConstraint,
     ]
@@ -191,3 +188,37 @@ def test_extract_operators():
         assert (
             extract_operators(expr) == solution
         ), f"Failed for expression {expr}: expected {solution}, got {extract_operators(expr)}"
+
+
+def test_variable_constraints_with_unsupported_operators():
+    import itertools
+
+    from constraint import Problem
+
+    domains = {"a": [-1, 0, 1, 2], "b": [0, 1, 2], "c": [-1, 0, 1], "d": [0, 1, 2, 3]}
+    for restriction in [
+        "a + b - c == d",
+        "d == a + b - c",
+        "d >= a - b + c",
+        "a ** b == d",
+        "d <= a ** b",
+        "-a + b == c",
+        "a + b == -c",
+        "a * -b == d",
+        "a >= -b",
+    ]:
+        compiled = compile_to_constraints([restriction], domains, picklable=False)
+        assert isinstance(compiled[0][0], FunctionConstraint), restriction
+
+        problem = Problem()
+        for name, values in domains.items():
+            problem.addVariable(name, values)
+        problem.addConstraint(restriction)
+        names = list(domains)
+        expected = {
+            values
+            for values in itertools.product(*domains.values())
+            if eval(restriction, {}, dict(zip(names, values)))
+        }
+        actual = {tuple(solution[name] for name in names) for solution in problem.getSolutions()}
+        assert actual == expected, restriction
