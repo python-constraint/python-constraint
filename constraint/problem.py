@@ -12,7 +12,7 @@ from constraint.solvers import OptimizedBacktrackingSolver, ParallelSolver, Solv
 
 try:
     from sys import _is_gil_enabled
-    freethreading = _is_gil_enabled()
+    freethreading = not _is_gil_enabled()
 except ImportError:
     freethreading = False
 
@@ -273,19 +273,19 @@ class Problem:
         allvariables = domains.keys()
         constraints: list[tuple[Constraint, list]] = []
 
-        # parse string constraints
-        if len(self._str_constraints) > 0:
-            # warn("String constraints are a beta feature, please report issues experienced.")    # future: remove
-            for constraint in self._str_constraints:
-                parsed = compile_to_constraints([constraint], domains, picklable=picklable)
-                for c, v, _ in parsed:
-                    self.addConstraint(c, v)
-
         # add regular constraints
         for constraint, variables in self._constraints:
             if not variables:
                 variables = list(allvariables)
             constraints.append((constraint, variables))
+
+        # parse string constraints, without storing the result so that repeated solves do not accumulate constraints
+        if len(self._str_constraints) > 0:
+            # warn("String constraints are a beta feature, please report issues experienced.")    # future: remove
+            for constraint in self._str_constraints:
+                parsed = compile_to_constraints([constraint], domains, picklable=picklable)
+                for c, v, _ in parsed:
+                    constraints.append((c, v if v else list(allvariables)))
 
         # check if there are any precompiled FunctionConstraints when there shouldn't be
         if picklable:

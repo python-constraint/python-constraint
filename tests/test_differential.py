@@ -225,16 +225,9 @@ def make_case(family: str, pool_name: str, rng: Lcg):
 _EMPTY_DOMAIN = "unsatisfiable sum constraints raised ValueError instead of returning no solutions (fixed in #122)"
 _SIGNED_PROD = "fixed-bound product pruning dropped valid solutions for negative or zero values (#118, fixed in #119)"
 _FLOAT_SUM = "sum pruning compared unrounded floats and dropped valid solutions (#127, fixed in #128)"
-_FLOAT_PROD = "product pruning compares unrounded floats and drops valid solutions (no fix proposed yet)"
-_FLOAT_VARIABLE_SUM = "variable-sum pruning compares unrounded floats and drops valid solutions (not covered by #128)"
 _VARIABLE_SUM_MULTIPLIERS = "VariableExactSumConstraint with multipliers assumed nonnegative terms (fixed in #123)"
-# (family, domain pool, satisfiable) -> reason. Remove an entry once the bug is fixed.
-KNOWN_BUILTIN_FAILURES: dict[tuple[str, str, bool], str] = {
-    ("MaxProd", "float", True): _FLOAT_PROD,
-    ("VariableExactProd", "float", True): _FLOAT_PROD,
-    ("VariableMaxProd", "float", True): _FLOAT_PROD,
-    ("VariableExactSum", "float", True): _FLOAT_VARIABLE_SUM,
-}
+# (family, domain pool, satisfiable) -> reason. Add an entry to mark a combination as a strict expected failure.
+KNOWN_BUILTIN_FAILURES: dict[tuple[str, str, bool], str] = {}
 
 
 def builtin_parameters():
@@ -424,26 +417,32 @@ STRING_CASES: list[tuple[str, dict, list[str]]] = [
     ("unsatisfiable-sum-var", {"x": [5], "y": [5], "z": [1, 2]}, ["x + y == z"]),
     ("unsatisfiable-combination", D_POS, ["x >= 3", "x + y <= 3"]),
     ("unsatisfiable-product", D_POS, ["x * y == 7"]),
+    # variations on the cases above
+    ("modulo-single-variable", D_POS, ["x % 2 == 0"]),
+    ("modulo-const", D_POS, ["(x + y) % 3 == 0"]),
+    ("builtin-max", D_POS, ["max(x, y) == z"]),
+    ("keyword-not-in", D_POS, ["x not in (1, 2) and y > 1"]),
+    ("keyword-is", D_BOOL, ["b is True"]),
+    ("conditional", D_POS, ["x <= y if z > 4 else x >= y"]),
+    ("strict-lt-large-float", D_LARGE, ["x < 20000.5"]),
+    ("strict-gt-large-float-domain", {"x": [16384.0, 16384.5, 20000.0], "y": [1, 2]}, ["x > 16384"]),
+    ("strict-lt-large-negative", {"x": [-30000, -20000, -16384], "y": [1, 2]}, ["x < -20000"]),
+    ("strict-prod-gt-large", D_LARGE, ["x * y > 32768"]),
+    ("strict-sum-gt-large-reversed", D_LARGE, ["20001 > x + y"]),
+    ("strict-lt-small", D_POS, ["x < 3"]),
+    ("strict-gt-float", D_FLOAT, ["x + y > 2.7"]),
+    ("chain-brackets", D_POS, ["(x + y) <= z < 10"]),
+    ("chain-const-unspaced", D_POS, ["1<x<4"]),
+    ("chain-eq-ne", D_POS, ["x == y != z"]),
+    ("chain-ne-two-variables", {"x": [1, 2], "y": [1, 2]}, ["x != y"]),
+    ("chain-ne-unspaced", D_POS, ["x!=y!=z"]),
+    ("chain-in-logic", D_POS, ["1<x<4 and y<=z"]),
+    ("chain-nested", D_POS, ["(x < y) == (y < z)"]),
+    ("chain-single-variable", D_POS, ["1 < x < 4"]),
 ]
 
-# case id -> reason. Remove an entry once the bug is fixed.
-KNOWN_STRING_FAILURES: dict[str, str] = {
-    "modulo": "'%' is not recognized, compiled as a variable sum",
-    "builtin-min": "function names are treated as unknown variables",
-    "builtin-abs": "function names are treated as unknown variables",
-    "keyword-not": "keywords are treated as unknown variables",
-    "keyword-in": "keywords are treated as unknown variables",
-    "strict-lt-large": "the 1e-12 offset for strict comparisons is lost in float rounding from 16384 upwards",
-    "strict-gt-large": "the 1e-12 offset for strict comparisons is lost in float rounding from 16384 upwards",
-    "strict-gt-large-reversed": "the 1e-12 offset for strict comparisons is lost in float rounding from 16384 upwards",
-    "strict-prod-lt-large": "the 1e-12 offset for strict comparisons is lost in float rounding from 16384 upwards",
-    "strict-sum-lt-large": "the 1e-12 offset for strict comparisons is lost in float rounding from 16384 upwards",
-    "chain-unspaced": "chained comparisons are split assuming a space after each comparator",
-    "chain-unspaced-expressions": "chained comparisons are split assuming a space after each comparator",
-    "chain-unspaced-long": "chained comparisons are split assuming a space after each comparator",
-    "chain-ne": "'x != y != z' is compiled to AllDifferentConstraint, which also enforces x != z",
-    "chain-mixed-ne": "'!=' is dropped when splitting chained comparisons",
-}
+# case id -> reason. Add an entry to mark a case as a strict expected failure.
+KNOWN_STRING_FAILURES: dict[str, str] = {}
 
 
 def string_parameters():
@@ -521,7 +520,6 @@ def test_repeated_solves_are_stable():
     assert list(problem.getSolutionIter()) == first
 
 
-@pytest.mark.xfail(reason="every solve re-parses the string constraints and appends them again", strict=True)
 def test_repeated_solves_do_not_accumulate_constraints():
     """Solving must not grow the stored constraints."""
     problem = make_string_problem()
@@ -529,6 +527,17 @@ def test_repeated_solves_do_not_accumulate_constraints():
     stored = len(problem._constraints)
     problem.getSolutions()
     assert len(problem._constraints) == stored
+
+
+def test_solver_can_be_switched_between_solves():
+    """The same problem must be solvable with another solver, including one that runs in other processes."""
+    problem = make_string_problem()
+    problem.addConstraint("a % 2 == 1")
+    expected = sorted(problem.getSolutions(), key=lambda s: sorted(s.items()))
+    assert len(expected) == 2
+    for make_solver in (lambda: ParallelSolver(process_mode=True), OptimizedBacktrackingSolver, BacktrackingSolver):
+        problem.setSolver(make_solver())
+        assert sorted(problem.getSolutions(), key=lambda s: sorted(s.items())) == expected
 
 
 def test_reset_clears_string_constraints():

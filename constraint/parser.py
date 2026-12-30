@@ -1,5 +1,6 @@
 """Module containing the code for parsing string constraints."""
 
+import ast
 import re
 from types import FunctionType
 
@@ -57,6 +58,22 @@ def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple
         """Split the restrictions into multiple restriction where possible (e.g. 3 <= x * y < 9 <= z -> [(MinProd(3), [x, y]), (MaxProd(9-1), [x, y]), (MinProd(9), [z])])."""  # noqa: E501
         split_restrictions = list()
         for res in restrictions:
+            expression = parse_expression(res)
+            if expression is not None:
+                # split chained comparisons into the pairs Python evaluates, which is independent of the formatting
+                # chains of only '==' are kept whole, as these can be mapped to a single constraint
+                if (
+                    isinstance(expression, ast.Compare)
+                    and len(expression.ops) > 1
+                    and not all(isinstance(op, ast.Eq) for op in expression.ops)
+                ):
+                    operands = [expression.left, *expression.comparators]
+                    for left, op, right in zip(operands, expression.ops, operands[1:]):
+                        split_restrictions.append(ast.unparse(ast.Compare(left=left, ops=[op], comparators=[right])))
+                else:
+                    split_restrictions.append(res)
+                continue
+            # the restriction is not a valid Python expression on its own, fall back to splitting on the text
             # if there are logic chains in the restriction, skip splitting further
             if " and " in res or " or " in res:
                 split_restrictions.append(res)
@@ -223,6 +240,7 @@ def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple
 
         # we can map '>' to '>=' and '<' to '<=' by adding a tiny offset to the number
         offset = 1e-12
+        exclusive_bound = number
         if comparator == "<":
             if variables_on_left:
                 # (x < 2) == (x <= 2-offset)
@@ -237,6 +255,12 @@ def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple
             else:
                 # (2 > x) == (2-offset >= x)
                 number -= offset
+        if comparator in ("<", ">") and number == exclusive_bound:
+            # the offset is lost in rounding for large numbers, which would make the comparison inclusive
+            if not all(type(v) is int for v in (exclusive_bound, *(v for p in params for v in tune_params[p]))):
+                return None
+            # with only integers, the next integer is the exact inclusive bound
+            number = exclusive_bound + (1 if (comparator == ">") == variables_on_left else -1)
 
         # check if an operator is applied on the variables, if not return
         operators = [r"\*\*", r"\*", r"\+"]
@@ -344,11 +368,14 @@ def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple
                 and ")" not in parsed_restriction[:1]
             ):
                 parsed_restriction = parsed_restriction[1:-1]
-            # check if we can turn this into the built-in numeric comparison constraint
-            finalized_constraint = to_numeric_constraint(parsed_restriction, params_used_list)
-            if finalized_constraint is None:
-                # check if we can turn this into the built-in equality comparison constraint
-                finalized_constraint = to_equality_constraint(parsed_restriction, params_used_list)
+            # only plain comparisons of arithmetic can be turned into built-in constraints, others become a function
+            expression = parse_expression(parsed_restriction)
+            if expression is None or is_plain_comparison(expression):
+                # check if we can turn this into the built-in numeric comparison constraint
+                finalized_constraint = to_numeric_constraint(parsed_restriction, params_used_list)
+                if finalized_constraint is None:
+                    # check if we can turn this into the built-in equality comparison constraint
+                    finalized_constraint = to_equality_constraint(parsed_restriction, params_used_list)
         if finalized_constraint is None:
             # we must turn it into a general function
             finalized_constraint = f"def r({', '.join(params_used_list)}): return {parsed_restriction} \n"
@@ -393,6 +420,33 @@ def compile_to_constraints(
 
 
 # Utility functions
+
+
+def parse_expression(s: str) -> ast.expr | None:
+    """Parse the string as a Python expression, returns None if it is not valid Python on its own."""
+    try:
+        return ast.parse(s.strip(), mode="eval").body
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+
+
+def is_plain_comparison(expression: ast.expr) -> bool:
+    """Check if the expression is a comparison of only variables, numbers and the operators +, -, *, /, // and **."""
+    if not isinstance(expression, ast.Compare):
+        return False
+    supported = (
+        ast.Compare, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq,
+        ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Pow,
+        ast.UnaryOp, ast.USub, ast.UAdd, ast.Name, ast.Load, ast.Constant,
+    )
+    for node in ast.walk(expression):
+        if not isinstance(node, supported):
+            return False
+        if isinstance(node, ast.Compare) and node is not expression:
+            return False
+        if isinstance(node, ast.Constant) and type(node.value) not in (int, float):
+            return False
+    return True
 
 
 def is_or_evals_to_number(s: str) -> int | float | None:

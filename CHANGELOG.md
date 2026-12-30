@@ -3,6 +3,13 @@
 All notable changes to this code base will be documented in this file, for every released major and minor version. For all versions, see [releases](https://github.com/python-constraint/python-constraint/releases). 
 
 ### Unreleased
+- Fixed string constraints being parsed and added again on every solve, which slowed down repeated solves and prevented switching to or from `ParallelSolver(process_mode=True)`.
+- Fixed string constraints with `%`, function calls such as `min()` and `abs()`, and keywords such as `not` being compiled to sum or product constraints or raising a `ValueError`; these are now evaluated as written.
+- Fixed chained comparisons in string constraints being split incorrectly without whitespace (e.g. `3>=x>=y`) or with `!=` (e.g. `x != y != z` no longer requires `x != z`).
+- Fixed strict comparisons (`<`, `>`) in string constraints being treated as inclusive for numbers from 16384 upwards.
+- Fixed single-variable string constraints that are evaluated as a function raising a `NotImplementedError` with `ParallelSolver(process_mode=True)`.
+- Fixed `MaxProdConstraint`, `ExactProdConstraint`, `VariableExactSumConstraint` and the `Variable*ProdConstraint`s dropping valid solutions because of floating-point rounding, and `VariableMinProdConstraint` and `VariableMaxProdConstraint` not rounding the product like the other constraints.
+- Fixed the warning for `ParallelSolver` in thread mode being shown with free-threading instead of without.
 - Honor single-variable order in getSolutionsOrderedList (#131⁠)
 - Compute bounds for variable-target products without enumerating all endpoint combinations (#129).
 - Fixed string constraints such as `a + b - c == d`, `-a + b == c` and `a ** b == c` being compiled to variable sum or product constraints that ignore the `-` or `**` operator (#124).
