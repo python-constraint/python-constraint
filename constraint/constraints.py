@@ -1,7 +1,6 @@
 """Module containing the code for constraint definitions."""
 
 from collections.abc import Callable, Sequence
-from itertools import product
 
 from constraint.domain import Unassigned
 
@@ -955,6 +954,17 @@ class ExactProdConstraint(Constraint):
                         return False
         return True
 
+def _product_bounds(bounds):
+    """Return the extremes of products over independent factor intervals."""
+    low = high = 1
+    for left, right in bounds:
+        # For a fixed factor the product is linear, but its sign can
+        # reverse the ordering. Both extremes can occur at either end.
+        corners = low * left, low * right, high * left, high * right
+        low, high = min(corners), max(corners)
+    return low, high
+
+
 class VariableExactProdConstraint(Constraint):
     """Constraint enforcing that the product of variables equals the value of another variable.
 
@@ -984,29 +994,10 @@ class VariableExactProdConstraint(Constraint):
 
     def _get_product_bounds(self, domain_dict, exclude_var=None):
         """Return min and max product of domains of product_vars (excluding `exclude_var` if given)."""
-        bounds = []
-        for var in self.product_vars:
-            if var == exclude_var:
-                continue
-            dom = domain_dict[var]
-            if not dom:
-                continue
-            bounds.append((min(dom), max(dom)))
-
-        all_bounds = [b for b in bounds]
-        if not all_bounds:
-            return 1, 1
-
-        # Get all combinations of min/max to find global min/max product
-        candidates = [b for b in product(*[(lo, hi) for lo, hi in all_bounds])]
-        products = [self._safe_product(p) for p in candidates]
-        return min(products), max(products)
-
-    def _safe_product(self, values):
-        prod = 1
-        for v in values:
-            prod *= v
-        return prod
+        return _product_bounds(
+            (min(domain_dict[v]), max(domain_dict[v]))
+            for v in self.product_vars if v != exclude_var and domain_dict[v]
+        )
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
@@ -1045,29 +1036,11 @@ class VariableExactProdConstraint(Constraint):
         if not unassigned_vars:
             return assigned_product == target_value
 
-        # Partial assignment – check feasibility
-        domain_bounds = [(min(domains[v]), max(domains[v])) for v in unassigned_vars]
-        candidates = [self._safe_product(p) for p in product(*[(lo, hi) for lo, hi in domain_bounds])]
-        possible_min = min(assigned_product * c for c in candidates)
-        possible_max = max(assigned_product * c for c in candidates)
-
+        low, high = _product_bounds((min(domains[v]), max(domains[v])) for v in unassigned_vars)
+        endpoints = assigned_product * low, assigned_product * high
+        possible_min, possible_max = min(endpoints), max(endpoints)
         if target_value < possible_min or target_value > possible_max:
             return False
-
-        # the below forwardcheck is incorrect for mixes of negative and positive values
-        # if forwardcheck:
-        #     for var in unassigned_vars:
-        #         others = [v for v in unassigned_vars if v != var]
-        #         others_bounds = [(min(domains[v]), max(domains[v])) for v in others] or [(1, 1)]
-        #         other_products = [self._safe_product(p) for p in product(*[(lo, hi) for lo, hi in others_bounds])]
-
-        #         domain = domains[var]
-        #         for value in domain[:]:
-        #             candidates = [assigned_product * value * p for p in other_products]
-        #             if all(c != target_value for c in candidates):
-        #                 domain.hideValue(value)
-        #         if not domain:
-        #             return False
 
         return True
 
@@ -1145,28 +1118,10 @@ class VariableMinProdConstraint(Constraint):
         self.product_vars = product_vars
 
     def _get_product_bounds(self, domain_dict, exclude_var=None):
-        bounds = []
-        for var in self.product_vars:
-            if var == exclude_var:
-                continue
-            dom = domain_dict[var]
-            if not dom:
-                continue
-            bounds.append((min(dom), max(dom)))
-
-        if not bounds:
-            return 1, 1
-
-        # Try all corner combinations
-        candidates = [p for p in product(*[(lo, hi) for lo, hi in bounds])]
-        products = [self._safe_product(p) for p in candidates]
-        return min(products), max(products)
-
-    def _safe_product(self, values):
-        prod = 1
-        for v in values:
-            prod *= v
-        return prod
+        return _product_bounds(
+            (min(domain_dict[v]), max(domain_dict[v]))
+            for v in self.product_vars if v != exclude_var and domain_dict[v]
+        )
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
@@ -1200,22 +1155,16 @@ class VariableMinProdConstraint(Constraint):
         if not unassigned:
             return assigned_prod >= target_value
 
-        # Estimate min possible value of full product
-        domain_bounds = [(min(domains[v]), max(domains[v])) for v in unassigned]
-        candidates = [self._safe_product(p) for p in product(*[(lo, hi) for lo, hi in domain_bounds])]
-        possible_prods = [assigned_prod * c for c in candidates]
+        low, high = _product_bounds((min(domains[v]), max(domains[v])) for v in unassigned)
+        possible_prods = assigned_prod * low, assigned_prod * high
         if max(possible_prods) < target_value:
             return False
 
         if forwardcheck:
             for var in unassigned:
-                other_unassigned = [v for v in unassigned if v != var]
-                if other_unassigned:
-                    bounds = [(min(domains[v]), max(domains[v])) for v in other_unassigned]
-                    other_products = [self._safe_product(p) for p in product(*[(lo, hi) for lo, hi in bounds])]
-                else:
-                    other_products = [1]
-
+                other_products = _product_bounds(
+                    (min(domains[v]), max(domains[v])) for v in unassigned if v != var
+                )
                 domain = domains[var]
                 for val in domain[:]:
                     prods = [assigned_prod * val * o for o in other_products]
@@ -1335,28 +1284,10 @@ class VariableMaxProdConstraint(Constraint):
         self.product_vars = product_vars
 
     def _get_product_bounds(self, domain_dict, exclude_var=None):
-        bounds = []
-        for var in self.product_vars:
-            if var == exclude_var:
-                continue
-            dom = domain_dict[var]
-            if not dom:
-                continue
-            bounds.append((min(dom), max(dom)))
-
-        if not bounds:
-            return 1, 1
-
-        # Try all corner combinations
-        candidates = [p for p in product(*[(lo, hi) for lo, hi in bounds])]
-        products = [self._safe_product(p) for p in candidates]
-        return min(products), max(products)
-
-    def _safe_product(self, values):
-        prod = 1
-        for v in values:
-            prod *= v
-        return prod
+        return _product_bounds(
+            (min(domain_dict[v]), max(domain_dict[v]))
+            for v in self.product_vars if v != exclude_var and domain_dict[v]
+        )
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
@@ -1390,22 +1321,16 @@ class VariableMaxProdConstraint(Constraint):
         if not unassigned:
             return assigned_prod <= target_value
 
-        # Estimate max possible value of full product
-        domain_bounds = [(min(domains[v]), max(domains[v])) for v in unassigned]
-        candidates = [self._safe_product(p) for p in product(*[(lo, hi) for lo, hi in domain_bounds])]
-        possible_prods = [assigned_prod * c for c in candidates]
+        low, high = _product_bounds((min(domains[v]), max(domains[v])) for v in unassigned)
+        possible_prods = assigned_prod * low, assigned_prod * high
         if min(possible_prods) > target_value:
             return False
 
         if forwardcheck:
             for var in unassigned:
-                other_unassigned = [v for v in unassigned if v != var]
-                if other_unassigned:
-                    bounds = [(min(domains[v]), max(domains[v])) for v in other_unassigned]
-                    other_products = [self._safe_product(p) for p in product(*[(lo, hi) for lo, hi in bounds])]
-                else:
-                    other_products = [1]
-
+                other_products = _product_bounds(
+                    (min(domains[v]), max(domains[v])) for v in unassigned if v != var
+                )
                 domain = domains[var]
                 for val in domain[:]:
                     prods = [assigned_prod * val * o for o in other_products]
