@@ -221,63 +221,15 @@ def make_case(family: str, pool_name: str, rng: Lcg):
     return domains, lambda: cls(members, n, exact), variables, predicate, f"{cls.__name__}({members}, {n}, {exact})"
 
 
-# (family, domain pool, satisfiable) -> reason. Remove an entry once the referenced fix is merged.
-_EMPTY_DOMAIN = "unsatisfiable sum constraints raise ValueError instead of returning no solutions (PR #122)"
-_SIGNED_PROD = "fixed-bound product pruning drops valid solutions for negative or zero values (issue #118, PR #119)"
-_FLOAT_SUM = "sum pruning compares unrounded floats and drops valid solutions (issue #127, PR #128)"
+# Descriptions of the bugs behind the cases below. The ones marked as fixed are kept as regression tests.
+_EMPTY_DOMAIN = "unsatisfiable sum constraints raised ValueError instead of returning no solutions (fixed in #122)"
+_SIGNED_PROD = "fixed-bound product pruning dropped valid solutions for negative or zero values (#118, fixed in #119)"
+_FLOAT_SUM = "sum pruning compared unrounded floats and dropped valid solutions (#127, fixed in #128)"
 _FLOAT_PROD = "product pruning compares unrounded floats and drops valid solutions (no fix proposed yet)"
-_FLOAT_VARIABLE_SUM = "variable-sum pruning compares unrounded floats and drops valid solutions (not in PR #128)"
-_VARIABLE_SUM_MULTIPLIERS = "VariableExactSumConstraint with multipliers assumes nonnegative terms (PR #123)"
+_FLOAT_VARIABLE_SUM = "variable-sum pruning compares unrounded floats and drops valid solutions (not covered by #128)"
+_VARIABLE_SUM_MULTIPLIERS = "VariableExactSumConstraint with multipliers assumed nonnegative terms (fixed in #123)"
+# (family, domain pool, satisfiable) -> reason. Remove an entry once the bug is fixed.
 KNOWN_BUILTIN_FAILURES: dict[tuple[str, str, bool], str] = {
-    ("ExactSum", "positive", False): _EMPTY_DOMAIN,
-    ("ExactSum", "nonnegative", False): _EMPTY_DOMAIN,
-    ("ExactSum", "signed", False): _EMPTY_DOMAIN,
-    ("ExactSum", "float", False): _EMPTY_DOMAIN,
-    ("ExactSum", "signed-float", False): _EMPTY_DOMAIN,
-    ("MinSum", "positive", False): _EMPTY_DOMAIN,
-    ("MinSum", "nonnegative", False): _EMPTY_DOMAIN,
-    ("MinSum", "signed", False): _EMPTY_DOMAIN,
-    ("MinSum", "float", False): _EMPTY_DOMAIN,
-    ("MinSum", "signed-float", False): _EMPTY_DOMAIN,
-    ("MaxSum", "positive", False): _EMPTY_DOMAIN,
-    ("MaxSum", "nonnegative", False): _EMPTY_DOMAIN,
-    ("MaxSum", "signed", False): _EMPTY_DOMAIN,
-    ("MaxSum", "float", False): _EMPTY_DOMAIN,
-    ("MaxSum", "signed-float", False): _EMPTY_DOMAIN,
-    ("ExactSumMultipliers", "positive", False): _EMPTY_DOMAIN,
-    ("ExactSumMultipliers", "nonnegative", False): _EMPTY_DOMAIN,
-    ("ExactSumMultipliers", "signed", False): _EMPTY_DOMAIN,
-    ("ExactSumMultipliers", "float", False): _EMPTY_DOMAIN,
-    ("ExactSumMultipliers", "signed-float", False): _EMPTY_DOMAIN,
-    ("MinSumMultipliers", "positive", False): _EMPTY_DOMAIN,
-    ("MinSumMultipliers", "nonnegative", False): _EMPTY_DOMAIN,
-    ("MinSumMultipliers", "signed", False): _EMPTY_DOMAIN,
-    ("MinSumMultipliers", "float", False): _EMPTY_DOMAIN,
-    ("MinSumMultipliers", "signed-float", False): _EMPTY_DOMAIN,
-    ("MaxSumMultipliers", "positive", False): _EMPTY_DOMAIN,
-    ("MaxSumMultipliers", "nonnegative", False): _EMPTY_DOMAIN,
-    ("MaxSumMultipliers", "signed", False): _EMPTY_DOMAIN,
-    ("MaxSumMultipliers", "float", False): _EMPTY_DOMAIN,
-    ("MaxSumMultipliers", "signed-float", False): _EMPTY_DOMAIN,
-    ("VariableExactSum", "positive", False): _EMPTY_DOMAIN,
-    ("VariableExactSum", "nonnegative", False): _EMPTY_DOMAIN,
-    ("VariableExactSum", "signed", False): _EMPTY_DOMAIN,
-    ("VariableExactSum", "float", False): _EMPTY_DOMAIN,
-    ("VariableExactSum", "signed-float", False): _EMPTY_DOMAIN,
-    ("VariableMinSum", "signed", False): _EMPTY_DOMAIN,
-    ("VariableMinSum", "float", False): _EMPTY_DOMAIN,
-    ("VariableMinSum", "signed-float", False): _EMPTY_DOMAIN,
-    ("VariableMaxSum", "positive", False): _EMPTY_DOMAIN,
-    ("VariableMaxSum", "nonnegative", False): _EMPTY_DOMAIN,
-    ("VariableMaxSum", "signed", False): _EMPTY_DOMAIN,
-    ("VariableMaxSum", "float", False): _EMPTY_DOMAIN,
-    ("ExactSumMultipliers", "float", True): _FLOAT_SUM,
-    ("MinSumMultipliers", "float", True): _FLOAT_SUM,
-    ("ExactProd", "nonnegative", True): _SIGNED_PROD,
-    ("ExactProd", "signed", True): _SIGNED_PROD,
-    ("ExactProd", "signed-float", True): _SIGNED_PROD,
-    ("MaxProd", "nonnegative", True): _SIGNED_PROD,
-    ("MaxProd", "signed", True): _SIGNED_PROD,
     ("MaxProd", "float", True): _FLOAT_PROD,
     ("VariableExactProd", "float", True): _FLOAT_PROD,
     ("VariableMaxProd", "float", True): _FLOAT_PROD,
@@ -338,7 +290,8 @@ REPORTED_CASES = [
     ("pr-122-unsatisfiable-max-sum", {"a": [3], "b": [2]}, lambda: MaxSumConstraint(1), ["b"],
      lambda a: a["b"] <= 1, _EMPTY_DOMAIN),
 ]
-KNOWN_REPORTED_PASSING: set[str] = set()
+# Add a case id here to mark it as a strict expected failure until its fix is merged.
+KNOWN_REPORTED_FAILING: set[str] = set()
 
 
 @pytest.mark.parametrize(
@@ -346,13 +299,13 @@ KNOWN_REPORTED_PASSING: set[str] = set()
     [
         pytest.param(
             domains, make_constraint, variables, predicate, id=case_id,
-            marks=[] if case_id in KNOWN_REPORTED_PASSING else [pytest.mark.xfail(reason=reason, strict=True)],
+            marks=[pytest.mark.xfail(reason=reason, strict=True)] if case_id in KNOWN_REPORTED_FAILING else [],
         )
         for case_id, domains, make_constraint, variables, predicate, reason in REPORTED_CASES
     ],
 )
 def test_reported_case_matches_brute_force(domains: dict, make_constraint, variables, predicate):
-    """Reproductions from reported issues. Move the id to KNOWN_REPORTED_PASSING once the fix is merged."""
+    """Reproductions from reported issues, kept as regression tests now that their fixes are merged."""
     reference = brute_force(domains, [predicate])
     failures = []
     for solver_name, make_solver in SOLVERS.items():
@@ -473,17 +426,9 @@ STRING_CASES: list[tuple[str, dict, list[str]]] = [
     ("unsatisfiable-product", D_POS, ["x * y == 7"]),
 ]
 
-# case id -> reason. Remove an entry once the referenced fix is merged.
+# case id -> reason. Remove an entry once the bug is fixed.
 KNOWN_STRING_FAILURES: dict[str, str] = {
-    "sub-mixed-var": "'-' between variables is dropped, compiled as a sum (PR #124)",
-    "div-le-var-signed": "division is rewritten to a product, wrong for negative divisors (issue #120, PR #121)",
     "modulo": "'%' is not recognized, compiled as a variable sum",
-    "floor-division": "'//' is rewritten to a product (PR #121, PR #124)",
-    "power-eq": "'**' is compiled as a product (PR #124)",
-    "power-le": "'**' is compiled as a product (PR #124)",
-    "unary-minus-left": "unary minus is dropped (PR #124)",
-    "unary-minus-right": "unary minus is dropped (PR #124)",
-    "unary-minus-eq": "unary minus is dropped (PR #124)",
     "builtin-min": "function names are treated as unknown variables",
     "builtin-abs": "function names are treated as unknown variables",
     "keyword-not": "keywords are treated as unknown variables",
@@ -498,8 +443,6 @@ KNOWN_STRING_FAILURES: dict[str, str] = {
     "chain-unspaced-long": "chained comparisons are split assuming a space after each comparator",
     "chain-ne": "'x != y != z' is compiled to AllDifferentConstraint, which also enforces x != z",
     "chain-mixed-ne": "'!=' is dropped when splitting chained comparisons",
-    "unsatisfiable-single-variable": "unsatisfiable sum constraints raise ValueError (PR #122)",
-    "unsatisfiable-sum-var": "unsatisfiable sum constraints raise ValueError (PR #122)",
 }
 
 
@@ -560,6 +503,14 @@ def test_solution_apis_agree():
         assert sorted(solutions, key=key) == sorted(problem.getSolutionIter(), key=key)
         assert problem.getSolution() in solutions
         assert len(solutions) == 6
+        ordered = problem.getSolutionsOrderedList(order=["c", "a", "b"])
+        assert sorted(ordered) == sorted((s["c"], s["a"], s["b"]) for s in solutions)
+        # without an order, the tuples follow the solver's variable order, which is not the order of definition
+        assert sorted(problem.getSolutionsOrderedList()) == sorted(tuple(s.values()) for s in solutions)
+        assert sorted(problem.getSolutionsOrderedList(order=["b"])) == sorted((s["b"],) for s in solutions)
+        as_list, as_dict, size = problem.getSolutionsAsListDict(order=["c", "a", "b"])
+        assert as_list == list(as_dict) and size == len(solutions)
+        assert all(as_list[index] == solution for solution, index in as_dict.items())
 
 
 def test_repeated_solves_are_stable():
@@ -580,7 +531,6 @@ def test_repeated_solves_do_not_accumulate_constraints():
     assert len(problem._constraints) == stored
 
 
-@pytest.mark.xfail(reason="reset() does not clear string constraints (PR #126)", strict=True)
 def test_reset_clears_string_constraints():
     """After reset(), earlier string constraints must not apply to a new problem definition."""
     problem = make_string_problem()
