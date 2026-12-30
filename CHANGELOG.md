@@ -3,6 +3,7 @@
 All notable changes to this code base will be documented in this file, for every released major and minor version. For all versions, see [releases](https://github.com/python-constraint/python-constraint/releases). 
 
 ### Unreleased
+- Preserve Python division semantics in parsed string constraints instead of rewriting them as products (#121).
 - Fix #118: preserve valid signed, zero, and fractional product solutions in fixed-bound exact and maximum constraints (#119).
 - Fixed #127: `ExactSumConstraint`, `MinSumConstraint` and `MaxSumConstraint` no longer drop valid solutions because of floating-point rounding (#128).
 - Fixed `VariableExactSumConstraint` with multipliers dropping valid solutions when weighted terms can be negative (#123).
