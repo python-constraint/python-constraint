@@ -496,26 +496,39 @@ class VariableExactSumConstraint(Constraint):
         target_min = min(domains[self.target_var]) - tolerance
         target_max = max(domains[self.target_var]) + tolerance
 
-        if multipliers:
-            for var, multiplier in zip(self.sum_vars, multipliers):
-                domain = domains[var]
-                others_min = sum(min(value * m for value in domains[v]) for v, m in zip(self.sum_vars, multipliers) if v != var)  # noqa: E501
-                others_max = sum(max(value * m for value in domains[v]) for v, m in zip(self.sum_vars, multipliers) if v != var)  # noqa: E501
-                for value in domain[:]:
-                    if value * multiplier + others_min > target_max or value * multiplier + others_max < target_min:
-                        domain.remove(value)
-                if not domain:
-                    return
-        else:
-            for var in self.sum_vars:
-                domain = domains[var]
-                others_min = sum(min(domains[v]) for v in self.sum_vars if v != var)
-                others_max = sum(max(domains[v]) for v in self.sum_vars if v != var)
-                for value in domain[:]:
-                    if value + others_min > target_max or value + others_max < target_min:
-                        domain.remove(value)
-                if not domain:
-                    return
+        weights = multipliers or [1] * len(self.sum_vars)
+        minima = {v: min(value * m for value in domains[v]) for v, m in zip(self.sum_vars, weights)}
+        maxima = {v: max(value * m for value in domains[v]) for v, m in zip(self.sum_vars, weights)}
+        # Subtraction can lose small terms next to large floats. Keep the original sum order in that case.
+        integral = all(
+            type(m) is int and all(type(x) is int for x in domains[v]) for v, m in zip(self.sum_vars, weights)
+        )
+        if integral:
+            total_min = sum(minima.values())
+            total_max = sum(maxima.values())
+
+        for var, multiplier in zip(self.sum_vars, weights):
+            domain = domains[var]
+            if integral:
+                others_min = total_min - minima[var]
+                others_max = total_max - maxima[var]
+            else:
+                others_min = sum_other_vars(self.sum_vars, var, minima)
+                others_max = sum_other_vars(self.sum_vars, var, maxima)
+
+            size = len(domain)
+            for value in domain[:]:
+                if value * multiplier + others_min > target_max or value * multiplier + others_max < target_min:
+                    domain.remove(value)
+            if not domain:
+                return
+            # Later terms must see any pruning of this domain.
+            if len(domain) != size:
+                minima[var] = min(value * multiplier for value in domain)
+                maxima[var] = max(value * multiplier for value in domain)
+                if integral:
+                    total_min = others_min + minima[var]
+                    total_max = others_max + maxima[var]
 
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):      # noqa: D102
         multipliers = self._multipliers

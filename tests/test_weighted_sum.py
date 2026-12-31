@@ -12,6 +12,7 @@ from constraint import (
     MinSumConstraint,
     OptimizedBacktrackingSolver,
     Problem,
+    VariableExactSumConstraint,
 )
 
 
@@ -63,3 +64,28 @@ def test_excluding_large_float_keeps_small_terms():
     domains = {"x": [0, 1], "y": [0, 1]}
     MinSumConstraint(1, [1e20, 1]).preProcess(["x", "y"], domains, [], {})
     assert domains["x"] == [0, 1]
+
+
+@pytest.mark.parametrize("weighted", [True, False])
+def test_variable_exact_sum_limits_domain_scans(weighted):
+    class CountingDomain(list):
+        visits = 0
+
+        def __iter__(self):
+            self.visits += 1
+            return super().__iter__()
+
+    variables = list(range(128))
+    domains = {i: CountingDomain([0, 1]) for i in variables}
+    domains["target"] = [64]
+    weights = [1, -1] * 64 + [1] if weighted else None
+    VariableExactSumConstraint("target", variables, weights).preProcess([*variables, "target"], domains, [], {})
+    for i in variables:
+        assert domains[i] == ([1 - i % 2] if weighted else [0, 1])
+        assert domains[i].visits < 20
+
+
+def test_variable_exact_sum_uses_pruned_bounds_for_later_terms():
+    domains = {"x": [0, 3], "y": [0, 1, 2], "t": [2]}
+    VariableExactSumConstraint("t", ["x", "y"]).preProcess(list(domains), domains, [], {})
+    assert domains == {"x": [0], "y": [2], "t": [2]}
