@@ -2,7 +2,6 @@
 
 import math
 from collections.abc import Callable, Sequence
-from types import FunctionType
 
 from constraint.domain import Unassigned
 
@@ -354,13 +353,15 @@ class ExactSumConstraint(Constraint):
         self._var_is_negative = {}
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
+        if len(set(variables)) != len(variables):
+            return _merge_repeated_variables(self, self._exactsum, variables, domains, constraints, vconstraints)
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
         if any(not domains[variable] for variable in variables):
             return
         multipliers = self._multipliers if self._multipliers else [1] * len(variables)
         tolerance = rounding_tolerance(variables, domains, multipliers)
-        self._lower_bound = lower_bound = round_number(self._exactsum) - tolerance
-        self._upper_bound = upper_bound = round_number(self._exactsum) + tolerance
+        self._lower_bound = lower_bound = widen_bound(round_number(self._exactsum), -tolerance)
+        self._upper_bound = upper_bound = widen_bound(round_number(self._exactsum), tolerance)
         self._var_min = { variable: (max if multiplier < 0 else min)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
         self._var_max = { variable: (min if multiplier < 0 else max)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
 
@@ -482,6 +483,8 @@ class VariableExactSumConstraint(Constraint):
             assert len(multipliers) == len(sum_vars) + 1, "Multipliers must match sum variables and +1 for target."
             assert all(isinstance(m, (int, float)) for m in multipliers), "Multipliers must be numbers."
             assert multipliers[-1] == 1, "Last multiplier must be 1, as it is the target variable."
+        if len(set(sum_vars)) != len(sum_vars):
+            self.sum_vars, self._multipliers = _merge_repeated_sum_vars(sum_vars, multipliers)
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict):     # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
@@ -546,15 +549,11 @@ class VariableExactSumConstraint(Constraint):
 
         if missing:
             # Partial assignments: only check feasibility
-            if sum_value > target_value:
+            # only complete sums are rounded, so the pruning needs a margin when floats are involved
+            target_max = target_value + _variable_sum_tolerance(self, domains)
+            if sum_value > target_max:
                 return False
             if forwardcheck:
-                # only complete sums are rounded, so the pruning needs a margin when floats are involved
-                tolerance = self._tolerance
-                if tolerance is None:
-                    involved = [v for v in (self.target_var, *self.sum_vars) if v in domains]
-                    tolerance = rounding_tolerance(involved, domains, multipliers or ())
-                target_max = target_value + tolerance
                 for var in self.sum_vars:
                     if var not in assignments:
                         domain = domains[var]
@@ -607,12 +606,14 @@ class MinSumConstraint(Constraint):
         self._var_max = {}
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
+        if len(set(variables)) != len(variables):
+            return _merge_repeated_variables(self, self._minsum, variables, domains, constraints, vconstraints)
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
         if any(not domains[variable] for variable in variables):
             return
         multipliers = self._multipliers if self._multipliers else [1] * len(variables)
         tolerance = rounding_tolerance(variables, domains, multipliers)
-        self._lower_bound = lower_bound = round_number(self._minsum) - tolerance
+        self._lower_bound = lower_bound = widen_bound(round_number(self._minsum), -tolerance)
         self._var_max = { variable: (min if multiplier < 0 else max)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
 
         # preprocess the domains to remove values that cannot contribute to the minimum sum
@@ -686,11 +687,14 @@ class VariableMinSumConstraint(Constraint):
         self.target_var = target_var
         self.sum_vars = sum_vars
         self._multipliers = multipliers
+        self._tolerance = None
 
         if multipliers:
             assert len(multipliers) == len(sum_vars) + 1, "Multipliers must match sum variables and +1 for target."
             assert all(isinstance(m, (int, float)) for m in multipliers), "Multipliers must be numbers."
             assert multipliers[-1] == 1, "Last multiplier must be 1, as it is the target variable."
+        if len(set(sum_vars)) != len(sum_vars):
+            self.sum_vars, self._multipliers = _merge_repeated_sum_vars(sum_vars, multipliers)
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict):     # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
@@ -698,6 +702,7 @@ class VariableMinSumConstraint(Constraint):
             return
 
         multipliers = self._multipliers
+        self._tolerance = rounding_tolerance([self.target_var, *self.sum_vars], domains, multipliers or ())
 
         if not multipliers:
             # only complete sums are rounded, so the pruning needs a margin when floats are involved
@@ -721,6 +726,7 @@ class VariableMinSumConstraint(Constraint):
         if isinstance(target_value, float):
             target_value = round_float(target_value)
         sum_value = 0
+        missing = False
 
         if multipliers:
             for var, multiplier in zip(self.sum_vars, multipliers):
@@ -728,17 +734,27 @@ class VariableMinSumConstraint(Constraint):
                     sum_value += assignments[var] * multiplier
                 else:
                     sum_value += max(value * multiplier for value in domains[var])  # use max value if not assigned
+                    missing = True
         else:
             for var in self.sum_vars:
                 if var in assignments:
                     sum_value += assignments[var]
                 else:
                     sum_value += max(domains[var])  # use max value if not assigned
+                    missing = True
 
         if isinstance(sum_value, float):
             sum_value = round_float(sum_value)
 
-        return sum_value >= target_value
+        if sum_value >= target_value:
+            return True
+        if not missing:
+            return False
+        # only complete sums are rounded, so the pruning needs a margin when floats are involved
+        tolerance = self._tolerance
+        if tolerance is None:
+            tolerance = _variable_sum_tolerance(self, domains)
+        return sum_value >= target_value - tolerance
 
 
 class MaxSumConstraint(Constraint):
@@ -773,12 +789,14 @@ class MaxSumConstraint(Constraint):
         self._var_is_negative = {}
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
+        if len(set(variables)) != len(variables):
+            return _merge_repeated_variables(self, self._maxsum, variables, domains, constraints, vconstraints)
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
         if any(not domains[variable] for variable in variables):
             return
         multipliers = self._multipliers if self._multipliers else [1] * len(variables)
         tolerance = rounding_tolerance(variables, domains, multipliers)
-        self._upper_bound = upper_bound = round_number(self._maxsum) + tolerance
+        self._upper_bound = upper_bound = widen_bound(round_number(self._maxsum), tolerance)
         self._var_min = { variable: (max if multiplier < 0 else min)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
         
         # preprocess the domains to remove values that cannot contribute to the sum
@@ -883,11 +901,14 @@ class VariableMaxSumConstraint(Constraint):
         self.target_var = target_var
         self.sum_vars = sum_vars
         self._multipliers = multipliers
+        self._tolerance = None
 
         if multipliers:
             assert len(multipliers) == len(sum_vars) + 1, "Multipliers must match sum variables and +1 for target."
             assert all(isinstance(m, (int, float)) for m in multipliers), "Multipliers must be numbers."
             assert multipliers[-1] == 1, "Last multiplier must be 1, as it is the target variable."
+        if len(set(sum_vars)) != len(sum_vars):
+            self.sum_vars, self._multipliers = _merge_repeated_sum_vars(sum_vars, multipliers)
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict):     # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
@@ -895,6 +916,7 @@ class VariableMaxSumConstraint(Constraint):
             return
 
         multipliers = self._multipliers
+        self._tolerance = rounding_tolerance([self.target_var, *self.sum_vars], domains, multipliers or ())
 
         if not multipliers:
             # only complete sums are rounded, so the pruning needs a margin when floats are involved
@@ -918,6 +940,7 @@ class VariableMaxSumConstraint(Constraint):
         if isinstance(target_value, float):
             target_value = round_float(target_value)
         sum_value = 0
+        missing = False
 
         if multipliers:
             for var, multiplier in zip(self.sum_vars, multipliers):
@@ -925,17 +948,27 @@ class VariableMaxSumConstraint(Constraint):
                     sum_value += assignments[var] * multiplier
                 else:
                     sum_value += min(value * multiplier for value in domains[var])  # use min value if not assigned
+                    missing = True
         else:
             for var in self.sum_vars:
                 if var in assignments:
                     sum_value += assignments[var]
                 else:
                     sum_value += min(domains[var])  # use min value if not assigned
+                    missing = True
 
         if isinstance(sum_value, float):
             sum_value = round_float(sum_value)
 
-        return sum_value <= target_value
+        if sum_value <= target_value:
+            return True
+        if not missing:
+            return False
+        # only complete sums are rounded, so the pruning needs a margin when floats are involved
+        tolerance = self._tolerance
+        if tolerance is None:
+            tolerance = _variable_sum_tolerance(self, domains)
+        return sum_value <= target_value + tolerance
 
 
 class ExactProdConstraint(Constraint):
@@ -1013,15 +1046,17 @@ class ExactProdConstraint(Constraint):
                     missing_lt1.append(variable)
         if isinstance(prod, float):
             prod = round_float(prod)
-        if (not missing and prod != exactprod) or (not missing_lt1 and prod >= 0 and prod > exactprod):
+        if not missing:
+            return prod == exactprod
+        # only complete products are rounded, so the pruning needs a margin when floats are involved
+        tolerance = self._tolerance
+        if tolerance is None:
+            tolerance = product_rounding_tolerance(variables, domains, (exactprod,))
+        upper_bound = exactprod + tolerance
+        if not missing_lt1 and prod >= 0 and prod > upper_bound:
             return False
         # A candidate can only be pruned when every other missing factor is at least one.
         if forwardcheck:
-            # only complete products are rounded, so the pruning needs a margin when floats are involved
-            tolerance = self._tolerance
-            if tolerance is None:
-                tolerance = product_rounding_tolerance(variables, domains, (exactprod,))
-            upper_bound = exactprod + tolerance
             for variable in variables:
                 if variable not in assignments and (not missing_lt1 or missing_lt1 == [variable]):
                     domain = domains[variable]
@@ -1355,15 +1390,17 @@ class MaxProdConstraint(Constraint):
                     missing_lt1.append(variable)
         if isinstance(prod, float):
             prod = round_float(prod)
-        if (not missing or (not missing_lt1 and prod >= 0)) and prod > maxprod:
+        if not missing:
+            return prod <= maxprod
+        # only complete products are rounded, so the pruning needs a margin when floats are involved
+        tolerance = self._tolerance
+        if tolerance is None:
+            tolerance = product_rounding_tolerance(variables, domains, (maxprod,))
+        upper_bound = maxprod + tolerance
+        if not missing_lt1 and prod >= 0 and prod > upper_bound:
             return False
         # A candidate can only be pruned when every other missing factor is at least one.
         if forwardcheck:
-            # only complete products are rounded, so the pruning needs a margin when floats are involved
-            tolerance = self._tolerance
-            if tolerance is None:
-                tolerance = product_rounding_tolerance(variables, domains, (maxprod,))
-            upper_bound = maxprod + tolerance
             for variable in variables:
                 if variable not in assignments and (not missing_lt1 or missing_lt1 == [variable]):
                     domain = domains[variable]
@@ -1667,8 +1704,9 @@ def compile_function_source(source: str) -> Callable:
 
     Next to the builtins, only the `math` module is available to the function, independent of where it is compiled.
     """
-    code_object = compile(source, "<string>", "exec")
-    return FunctionType(code_object.co_consts[0], {"math": math})
+    namespace = {"math": math}
+    exec(compile(source, "<string>", "exec"), namespace)
+    return namespace["r"]
 
 
 def rounding_tolerance(variables: Sequence, domains: dict, multipliers: Sequence) -> int | float:
@@ -1696,23 +1734,81 @@ def product_rounding_tolerance(variables: Sequence, domains: dict, numbers: Sequ
     largest_product = 1.0
     for variable in variables:
         largest_product *= max(1.0, max((abs(value) for value in domains[variable]), default=0))
-    return 2e-13 * max(10.0, largest, largest_product)
+    try:
+        return 2e-13 * max(10.0, largest, largest_product)
+    except OverflowError:
+        # an integer beyond the range of floats, which no float can come close to and no margin can be added to
+        return 0
 
 
 def round_float(number: float) -> float:
     """Round a float to the precision at which numbers are compared: 14 significant digits and at most 12 decimals.
 
     This absorbs the representation error of floats at any magnitude, e.g. in `0.1 + 0.2 == 0.3`, while floats that
-    hold a whole number of up to 14 digits stay equal to the integer.
+    hold a whole number stay equal to the integer: numbers of 15 digits and more are rounded to a whole number
+    instead of to 14 significant digits, so that integers are told apart at any magnitude.
     """
     if -100.0 < number < 100.0:
         return round(number, 12)
-    return float(f"{number:.14g}")
+    if -1e14 < number < 1e14:
+        return float(f"{number:.14g}")
+    if -4503599627370496.0 < number < 4503599627370496.0:
+        return float(round(number))
+    # floats from 2 ** 52 upwards are whole numbers, as are infinity and nan left as they are
+    return number
+
+
+def widen_bound(bound, margin):
+    """Move a bound by a margin for pruning, which is skipped if the bound is an integer beyond the range of floats."""
+    try:
+        return bound + margin
+    except OverflowError:
+        return bound
 
 
 def round_number(number):
     """Round a float to the precision at which numbers are compared, other values are returned as they are."""
     return round_float(number) if isinstance(number, float) else number
+
+
+def _merge_repeated_variables(
+    constraint, bound, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict
+):
+    """Replace a sum constraint in which a variable is listed more than once by one on distinct variables.
+
+    The multipliers of a repeated variable are added up, e.g. the sum of `[a, a, b]` is that of `[a, b]` with the
+    multipliers `[2, 1]`. The replacement is preprocessed instead of the given constraint.
+    """
+    merged = {}
+    for variable, multiplier in zip(variables, constraint._multipliers or [1] * len(variables)):
+        merged[variable] = merged.get(variable, 0) + multiplier
+    replacement = (type(constraint)(bound, list(merged.values())), list(merged))
+    for index, (other, other_variables) in enumerate(constraints):
+        if other is constraint and other_variables is variables:
+            constraints[index] = replacement
+            break
+    for variable in merged:
+        others = [entry for entry in vconstraints[variable] if entry[0] is not constraint or entry[1] is not variables]
+        vconstraints[variable] = [*others, replacement]
+    replacement[0].preProcess(replacement[1], domains, constraints, vconstraints)
+
+
+def _variable_sum_tolerance(constraint, domains: dict) -> int | float:
+    """The margin for pruning on a sum compared to a target variable, which is computed here if not preprocessed."""
+    tolerance = constraint._tolerance
+    if tolerance is None:
+        involved = [variable for variable in (constraint.target_var, *constraint.sum_vars) if variable in domains]
+        tolerance = rounding_tolerance(involved, domains, constraint._multipliers or ())
+    return tolerance
+
+
+def _merge_repeated_sum_vars(sum_vars: Sequence, multipliers: Sequence | None) -> tuple[list, list]:
+    """Add up the multipliers of variables that are listed more than once in a sum compared to a target variable."""
+    merged = {}
+    for variable, multiplier in zip(sum_vars, multipliers or [1] * len(sum_vars)):
+        merged[variable] = merged.get(variable, 0) + multiplier
+    # the last multiplier is that of the target variable
+    return list(merged), [*merged.values(), 1]
 
 
 def _sums_without_each(variables: Sequence, values: dict) -> dict:

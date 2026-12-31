@@ -45,6 +45,23 @@ def test_ordered_solutions_with_one_requested_variable():
     assert problem.getSolutionsOrderedList(order=["y"]) == [(2,)]
 
 
+def test_ordered_solutions_with_one_variable_that_is_not_a_string():
+    """A variable can be any hashable, also when it is the only one in the order (failed in the compiled package)."""
+    for variable in [100, ("x", 1), 1.5, None]:
+        problem = Problem()
+        problem.addVariable(variable, [1, 2])
+        assert sorted(problem.getSolutionsOrderedList()) == [(1,), (2,)]
+        assert sorted(problem.getSolutionsOrderedList([variable])) == [(1,), (2,)]
+        assert sorted(problem.getSolutionsOrderedList(order=[variable])) == [(1,), (2,)]
+        solutions_list, solutions_dict, size = problem.getSolutionsAsListDict()
+        assert sorted(solutions_list) == [(1,), (2,)] and len(solutions_dict) == size == 2
+        assert sorted(problem.getSolutionsAsListDict(order=[variable])[0]) == [(1,), (2,)]
+
+        problem.addVariable("y", [3])
+        assert sorted(problem.getSolutionsOrderedList([variable])) == [(1,), (2,)]
+        assert sorted(problem.getSolutionsOrderedList(["y", variable])) == [(3, 1), (3, 2)]
+
+
 def test_reset_clears_string_constraints():
     problem = Problem()
     problem.addVariables(["x", "y"], [0, 1])

@@ -249,7 +249,7 @@ class Problem:
             return iter(())
         return self._solver.getSolutionIter(domains, constraints, vconstraints)
 
-    def getSolutionsOrderedList(self, order: list[str] = None) -> list[tuple]:
+    def getSolutionsOrderedList(self, order: list | None = None) -> list[tuple]:
         """Returns the solutions as a list of tuples, with each solution tuple ordered according to `order`.
 
         Without `order`, the values in each tuple are in the order in which the variables were added to the problem.
@@ -266,7 +266,7 @@ class Problem:
         return list(get_in_order(params) for params in solutions)
 
     def getSolutionsAsListDict(
-        self, order: list[str] = None, validate: bool = True
+        self, order: list | None = None, validate: bool = True
     ) -> tuple[list[tuple], dict[tuple, int], int]:  # noqa: E501
         """Returns the searchspace as a list of tuples, a dict of the searchspace for fast lookups and the size."""
         solutions_list = self.getSolutionsOrderedList(order)

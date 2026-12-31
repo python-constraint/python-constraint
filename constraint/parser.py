@@ -1,6 +1,7 @@
 """Module containing the code for parsing string constraints."""
 
 import ast
+import copy
 import math
 import re
 from warnings import warn
@@ -57,6 +58,8 @@ def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple
 
     parsed_restrictions = list()
     for restriction in restrictions:
+        if restriction.strip() == "":
+            raise ValueError("A constraint can not be an empty string")
         expression = parse_expression(restriction)
         if expression is None:
             # not a valid Python expression on its own, the error will be raised when this is compiled to a function
@@ -65,6 +68,8 @@ def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple
             ))
             parsed_restrictions.append((_to_function_source(restriction.strip(), params_used), params_used))
             continue
+        if _contains_yield(expression):
+            raise ValueError(f"A constraint can not contain 'yield': {restriction.strip()}")
         # split chained comparisons into multiple restrictions where possible, e.g. 3 <= x * y < 9
         parts = _split_chained_comparison(expression)
         for part in parts:
@@ -79,17 +84,35 @@ def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple
             if finalized_constraint is None:
                 # we must turn it into a general function that only takes its relevant parameters
                 # floats are compared at the same precision as the built-in constraints do
-                source = _round_compared_floats(part, source, tune_params)
-                finalized_constraint = _to_function_source(source, params_used)
+                source, builtins_used = _round_compared_floats(part, source, tune_params)
+                finalized_constraint = _to_function_source(source, params_used, builtins_used)
             parsed_restrictions.append((finalized_constraint, params_used))
 
     return parsed_restrictions
 
 
-def _to_function_source(source: str, params: list[str]) -> str:
-    """Wraps the restriction in the source of a function that takes the parameters involved."""
+def _to_function_source(source: str, params: list[str], builtins_used: dict[str, str] | None = None) -> str:
+    """Wraps the restriction in the source of a function that takes the parameters involved.
+
+    The builtins that the source uses under another name (see `_round_compared_floats`) are bound to those names as
+    keyword-only arguments, where a parameter with the name of a builtin can not get in the way.
+    """
     # without parameters, the function is called with the values of all variables
-    return f"def r({', '.join(params) if params else '*_'}): return {source} \n"
+    arguments = ", ".join(params) if params else "*_"
+    if builtins_used:
+        bound = ", ".join(f"{name}={builtin}" for name, builtin in builtins_used.items())
+        arguments += f", {bound}" if not params else f", *, {bound}"
+    return f"def r({arguments}): return {source} \n"
+
+
+def _contains_yield(expression: ast.expr) -> bool:
+    """Checks whether the expression yields, which would make the function it is wrapped in a generator."""
+    if isinstance(expression, (ast.Yield, ast.YieldFrom)):
+        return True
+    if isinstance(expression, ast.Lambda):
+        # a lambda that yields is a generator of its own
+        return False
+    return any(_contains_yield(node) for node in ast.iter_child_nodes(expression))
 
 
 def _may_be_float(expression: ast.expr, tune_params: dict) -> bool:
@@ -118,54 +141,95 @@ def _may_be_float(expression: ast.expr, tune_params: dict) -> bool:
     return True
 
 
-def _round_compared_floats(expression: ast.expr, source: str, tune_params: dict) -> str:
+# comparison operators for which floats are rounded before they are compared
+_ROUNDED_COMPARATORS = (ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE)
+# the rounding of constraints.round_float written out for the source of a restriction, to avoid a function call
+_ROUNDING_TEMPLATE = (
+    "{value} if not {isinstance}(({value} := 0), {float}) else "
+    "{round}({value}, 12) if -100.0 < {value} < 100.0 else "
+    "{float}(f'{{{value}:.14g}}') if -1e14 < {value} < 1e14 else "
+    "{float}({round}({value})) if -4503599627370496.0 < {value} < 4503599627370496.0 else {value}"
+)
+
+
+def _is_written_out_collection(expression: ast.expr) -> bool:
+    """Checks whether the expression is a list, tuple or set of which the elements are written out."""
+    return isinstance(expression, (ast.List, ast.Tuple, ast.Set)) and not any(
+        isinstance(element, ast.Starred) for element in expression.elts
+    )
+
+
+def _round_compared_floats(expression: ast.expr, source: str, tune_params: dict) -> tuple[str, dict[str, str]]:
     """Returns the source of the restriction in which floats are rounded before they are compared.
 
-    This is what the built-in constraints do, so that a restriction gives the same result whether or not it can be
-    mapped to a built-in constraint. The source is returned as it is if no floats can be involved in a comparison.
+    This is what the built-in sum and product constraints do, so that a restriction gives the same result whether or
+    not it can be mapped to one of those. Next to the comparison operators, this applies to `in` and `not in` with a
+    list, tuple or set that is written out, as in `x in [0.1, 0.3]`. The source is returned as it is if no floats can
+    be involved in a comparison. Also returns the builtins that the rounding uses, by the name used for each of them.
     """
-    used_names = {node.id for node in ast.walk(expression) if isinstance(node, ast.Name)}
-    rounded_comparisons = []
+    # the parts of a chained comparison share their operands, so the rounding is written into a copy
+    expression = copy.deepcopy(expression)
+    used_names = {node.id for node in ast.walk(expression) if isinstance(node, ast.Name)}.union(tune_params)
+
+    def unused_name(name: str) -> str:
+        while name in used_names:
+            name = "_" + name
+        used_names.add(name)
+        return name
+
+    # the builtins are used under a name that no parameter has, as parameters can be named e.g. `round` or `float`
+    builtins_used = {unused_name(f"_{builtin}"): builtin for builtin in ("isinstance", "float", "round")}
+    template_names = {builtin: name for name, builtin in builtins_used.items()}
+    replacements = []
+    comparisons = []
+
+    def round_operand(operands: list, index: int):
+        operand = operands[index]
+        if not _may_be_float(operand, tune_params):
+            return
+        if isinstance(operand, ast.Constant):
+            # a number in the restriction can be rounded right away
+            replacements.append((operands, index, ast.Constant(value=round_float(operand.value)), False))
+            return
+        name = unused_name(f"_{len(replacements)}")
+        rounded = ast.parse(_ROUNDING_TEMPLATE.format(value=name, **template_names), mode="eval").body
+        rounded.test.operand.args[0].value = operand
+        replacements.append((operands, index, rounded, True))
 
     for comparison in [node for node in ast.walk(expression) if isinstance(node, ast.Compare)]:
         operands = [comparison.left, *comparison.comparators]
-        numeric = [isinstance(op, (ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE)) for op in comparison.ops]
-        for index, operand in enumerate(operands):
-            # an operand is rounded if it is part of a numeric comparison and can be a float
-            if not any(numeric[max(index - 1, 0) : index + 1]) or not _may_be_float(operand, tune_params):
-                continue
-            if isinstance(operand, ast.Constant):
-                # a number in the restriction can be rounded right away
-                rounded_comparisons.append((comparison, index, ast.Constant(value=round_float(operand.value))))
-                continue
-            name = f"_{len(rounded_comparisons)}"
-            while name in used_names:
-                name = "_" + name
-            used_names.add(name)
-            # the rounding of constraints.round_float is written out, so that the source only needs the builtins
-            rounded = ast.parse(
-                f"{name} if not isinstance(({name} := 0), float) else "
-                f"round({name}, 12) if -100.0 < {name} < 100.0 else float(f'{{{name}:.14g}}')",
-                mode="eval",
-            ).body
-            rounded.test.operand.args[0].value = operand
-            rounded_comparisons.append((comparison, index, rounded))
+        # for each operator whether its operands are rounded, and whether it is a membership test
+        membership = [
+            isinstance(op, (ast.In, ast.NotIn)) and _is_written_out_collection(right)
+            for op, right in zip(comparison.ops, operands[1:])
+        ]
+        rounded_ops = [isinstance(op, _ROUNDED_COMPARATORS) or member for op, member in zip(comparison.ops, membership)]
+        for index in range(len(operands)):
+            if index > 0 and membership[index - 1]:
+                # the elements are compared to the operand on the left, so these are rounded instead of the collection
+                elements = operands[index].elts
+                for position in range(len(elements)):
+                    round_operand(elements, position)
+            elif any(rounded_ops[max(index - 1, 0) : index + 1]):
+                round_operand(operands, index)
+        comparisons.append((comparison, operands))
 
-    if len(rounded_comparisons) == 0:
-        return source
-    for comparison, index, rounded in rounded_comparisons:
-        if index == 0:
-            comparison.left = rounded
-        else:
-            comparison.comparators[index - 1] = rounded
+    if len(replacements) == 0:
+        return source, {}
+    for operands, index, rounded, _ in replacements:
+        operands[index] = rounded
+    for comparison, operands in comparisons:
+        comparison.left, comparison.comparators = operands[0], operands[1:]
     rounded_source = ast.unparse(ast.fix_missing_locations(expression))
+    if not any(uses_builtins for *_, uses_builtins in replacements):
+        builtins_used = {}
     try:
         compile(rounded_source, "<string>", "eval")
     except SyntaxError:
         # the rounding can not be expressed everywhere, e.g. in the iterable of a comprehension
-        return source
+        return source, {}
     # keep the restriction as it was written in the source for reference
-    return rounded_source if "\n" in source else f"{rounded_source}  # {source}"
+    return (rounded_source if "\n" in source else f"{rounded_source}  # {source}"), builtins_used
 
 
 def _params_used(expression: ast.expr, tune_params: dict) -> list[str]:
@@ -323,6 +387,9 @@ def _next_distinct_number(number: int | float, upwards: bool) -> int | float:
     """
     number = round_number(number)
     magnitude = abs(number)
+    if magnitude >= 1e14:
+        # numbers of 15 digits and more are compared as whole numbers, infinity has no next number
+        return number if magnitude == math.inf else int(number) + (1 if upwards else -1)
     try:
         step = 1e-12 if magnitude < 100 else 10.0 ** (math.floor(math.log10(magnitude)) - 13)
     except (OverflowError, ValueError):
@@ -350,9 +417,8 @@ def _to_fixed_constraint(
             # integers are compared exactly, so for large numbers the next integer is the inclusive bound
             if abs(number - exclusive_bound) >= 1:
                 number = exclusive_bound + 1 if upwards else exclusive_bound - 1
-        elif number == round_number(exclusive_bound) or abs(exclusive_bound) >= 1e14:
-            # there is no next number, which would make the comparison inclusive,
-            # or integers and floats that are compared differently can not be told apart by a single bound
+        elif number == round_number(exclusive_bound):
+            # there is no next number, which would make the comparison inclusive
             return None
 
     # if there are restrictions with a single variable, it will be used to prune the domain at the start
@@ -392,6 +458,9 @@ def _to_equality_constraint(
     # check if there are only pure, non-recurring parameters (no operations or constants) in the restriction
     operands = [expression.left, *expression.comparators]
     if len(operands) != len(params) or not all(isinstance(o, ast.Name) and o.id in tune_params for o in operands):
+        return None
+    # these constraints compare the values as they are, while floats are rounded before they are compared in a string
+    if any(isinstance(value, float) for param in params for value in tune_params[param]):
         return None
     if all(isinstance(op, ast.Eq) for op in expression.ops):
         return AllEqualConstraint()
