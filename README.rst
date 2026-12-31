@@ -21,6 +21,7 @@ python-constraint
 | These strings, even as compound statements, are automatically parsed to faster built-in constraints, are more concise, and do not require constraint solving familiarity by the user to be efficient. 
 | For example, :code:`problem.addConstraint(["50 <= x * y < 100"])` is parsed to :code:`[MinProdConstraint(50, ["x", "y"]), MaxProdConstraint(100, ["x", "y"])]`. 
 | Expressions involving division, such as :code:`problem.addConstraint("x / y == z")`, retain their original Python semantics through a function constraint. They are not rewritten as products, which could change inequality signs, division-by-zero behavior, or floating-point results.
+| In strings and built-in constraints, floats are rounded before they are compared, so that :code:`"a + b == 0.3"` holds for 0.1 and 0.2; functions are evaluated as written. See `Writing constraints <http://python-constraint.github.io/python-constraint/intro.html#writing-constraints>`_ in the documentation for the differences between strings, built-in constraints and functions.
 | This feature is in beta and subject to possible change, please provide feedback.
 
 .. contents::
@@ -192,7 +193,7 @@ For an overview of recent changes, visit the `Changelog <https://github.com/pyth
 Planned development:
 
 - Support constant modifiers on parsed (variable) constraints instead defaulting to `FunctionConstraint`, e.g. :code:`problem.addConstraint("a+2 == b")` or :code:`problem.addConstraint("x / y == 100")`
-- Parse using Abstract Syntax Trees (AST) instead of the current parser to be more robust and support decomposing lambdas
+- Support decomposing lambdas into built-in constraints, as is done for strings
 - Rewrite hotspots in C / Pyx instead of pure python mode
 - Improvements to make the ParallelSolver competitive (experiments reveal the freethreading mode to be promising)
 - Versioned documentation

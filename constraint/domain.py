@@ -1,5 +1,12 @@
 """Module containing the code for the Variable and Domain classes."""
 
+__all__ = [
+    "check_if_compiled",
+    "Variable",
+    "Unassigned",
+    "Domain",
+]
+
 
 def check_if_compiled() -> bool:
     """Check if this code has been compiled with Cython.

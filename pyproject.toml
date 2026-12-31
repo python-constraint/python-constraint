@@ -51,7 +51,10 @@ Issues = "https://github.com/python-constraint/python-constraint/issues"
 Changelog = "https://github.com/python-constraint/python-constraint/blob/main/CHANGELOG.md"
 
 [tool.poetry]
-include = [{ path = "constraint/*.so", format = "wheel" }]
+include = [
+    { path = "constraint/*.so", format = "wheel" },
+    { path = "constraint/*.pyd", format = "wheel" }, # the extension of compiled modules on Windows
+]
 packages = [
     { include = "constraint", from = "." },
     { include = "tests", format = "sdist" }
@@ -75,7 +78,7 @@ sphinx-pyproject = "^0.3.0"
 
 # ATTENTION: if anything is changed here, run `poetry update`
 [tool.poetry.group.dev.dependencies]
-Cython = "^3.2.9"
+Cython = "^3.3.0" # keep in line with the build-system requirement
 [tool.poetry.group.test]
 optional = true
 [tool.poetry.group.test.dependencies]

@@ -3,6 +3,12 @@
 All notable changes to this code base will be documented in this file, for every released major and minor version. For all versions, see [releases](https://github.com/python-constraint/python-constraint/releases). 
 
 ### Unreleased
+- Fixed the wheels for Windows containing no compiled modules, which made the package run as pure Python there: only `.so` files were packaged, while the compiled modules are `.pyd` files on Windows.
+- String constraints that are evaluated as a function can now use the `math` module (e.g. `math.sqrt(x) <= y`), with every solver. Before, the names that happened to be available depended on the solver: for example `re` could be used with the default solver but not with `ParallelSolver(process_mode=True)`. Other than the variables, only the Python builtins and `math` are available now.
+- `from constraint import *` and the top-level `constraint` module now only expose the public classes and functions, and no longer internal helpers and imported modules such as `constraint.re`.
+- Deprecated `constraint.parser.is_or_evals_to_number` and `constraint.parser.extract_operators`, which are no longer used by the parser.
+- Documented the three ways of writing constraints (strings, built-in constraints, functions) and how they differ, among which how floats are compared.
+- Aligned the Cython version of the development dependencies with the one required for building.
 - Rewrote the parser for string constraints to work on the syntax tree of the expression instead of on its text. The same forms are mapped to built-in constraints as before, now independent of whitespace and brackets, and also with numbers on the side of the variables (e.g. `x + y - 1 <= 3`) or a constant expression on the other side (e.g. `x * y <= 2 * 3`).
 - Fixed string constraints in which a variable recurs in a sum or product compared to another variable (e.g. `x + x >= y`, `x * x >= y`) dropping valid solutions; these are now evaluated as written.
 - Fixed string constraints without variables (e.g. `1 < 2`) raising a `TypeError`.
@@ -17,7 +23,7 @@ All notable changes to this code base will be documented in this file, for every
 - Fixed single-variable string constraints that are evaluated as a function raising a `NotImplementedError` with `ParallelSolver(process_mode=True)`.
 - Fixed `MaxProdConstraint`, `ExactProdConstraint`, `VariableExactSumConstraint` and the `Variable*ProdConstraint`s dropping valid solutions because of floating-point rounding, and `VariableMinProdConstraint` and `VariableMaxProdConstraint` not rounding the product like the other constraints.
 - Fixed the warning for `ParallelSolver` in thread mode being shown with free-threading instead of without.
-- Honor single-variable order in getSolutionsOrderedList (#131⁠)
+- Honor single-variable order in getSolutionsOrderedList (#131)
 - Compute bounds for variable-target products without enumerating all endpoint combinations (#129).
 - Fixed string constraints such as `a + b - c == d`, `-a + b == c` and `a ** b == c` being compiled to variable sum or product constraints that ignore the `-` or `**` operator (#124).
 - Preserve Python division semantics in parsed string constraints instead of rewriting them as products (#121).
