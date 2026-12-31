@@ -3,6 +3,7 @@
 All notable changes to this code base will be documented in this file, for every released major and minor version. For all versions, see [releases](https://github.com/python-constraint/python-constraint/releases). 
 
 ### Unreleased
+- `Problem.getSolution` now returns the variables in the order in which they were added, and `Problem.getSolutionsOrderedList` without `order` uses that order as well. Before, both used the order in which the solver assigned the variables, so that the position of a value did not correspond to the position of its variable (#102). `getSolutions` and `getSolutionIter` are unchanged; this is now documented.
 - Fixed `Problem.addVariable` rejecting set domains for tuple variable names (#134).
 - Updated the documentation dependencies, whose pinned versions could no longer be installed together (sphinx-rtd-theme 3.1.0 requires docutils below 0.23, while docutils 0.23.1 was pinned), so that the documentation builds and is published again. The documentation is now built with Python 3.13 or newer, which Sphinx 9.2 needs.
 - Fixed the wheels for Windows containing no compiled modules, which made the package run as pure Python there: only `.so` files were packaged, while the compiled modules are `.pyd` files on Windows.
