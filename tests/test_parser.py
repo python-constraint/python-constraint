@@ -1,4 +1,7 @@
+import pytest
+
 from constraint import (
+    Problem,
     compile_to_constraints,
     parse_restrictions,
     Constraint,
@@ -156,6 +159,7 @@ def test_compile_non_numeric():
             assert r_str is None
 
 
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_is_or_evals_to_number():
     # Test cases where the expression evaluates to a number
     assert is_or_evals_to_number(" 42 ") == 42
@@ -171,6 +175,7 @@ def test_is_or_evals_to_number():
     assert is_or_evals_to_number("3 + 2j") is None
 
 
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_extract_operators():
     expression_and_solutions = [
         ("-3<=x+y", ["+"]),  # should find: +
@@ -222,3 +227,225 @@ def test_variable_constraints_with_unsupported_operators():
         }
         actual = {tuple(solution[name] for name in names) for solution in problem.getSolutions()}
         assert actual == expected, restriction
+
+
+def test_mapping_to_builtin_constraints():
+    """Check which constraint each form of restriction is mapped to, and the parameters it applies to."""
+    domains = {"x": [1, 2, 3], "y": [1, 2, 3], "z": [1, 2, 3]}
+    function = "function"
+    cases = [
+        # a sum or product of parameters compared to a number
+        ("x <= 2", ["MaxSumConstraint"], [["x"]]),
+        ("2 <= x", ["MinSumConstraint"], [["x"]]),
+        ("(x) == 2", ["ExactSumConstraint"], [["x"]]),
+        ("x + y + z >= 4", ["MinSumConstraint"], [["x", "y", "z"]]),
+        ("(x + y) <= 2 + 3", ["MaxSumConstraint"], [["x", "y"]]),
+        ("x * y * z == 6", ["ExactProdConstraint"], [["x", "y", "z"]]),
+        ("4 >= y * (x)", ["MaxProdConstraint"], [["y", "x"]]),
+        ("2 * 3 <= x * y", ["MinProdConstraint"], [["x", "y"]]),
+        ("x <= 7 // 2 + 2 ** 3 - 7 % 4 - 6 / 3", ["MaxSumConstraint"], [["x"]]),
+        ("x <= -(-2)", ["MaxSumConstraint"], [["x"]]),
+        ("x <= 1 / 0", [function], [["x"]]),
+        ("x <= 2 ** 10000", [function], [["x"]]),
+        ("x <= (-8) ** 0.5", [function], [["x"]]),
+        # numbers and subtracted parameters are moved to the other side
+        ("x - 1 >= 1", ["MinSumConstraint"], [["x"]]),
+        ("x + y - 1 <= 3", ["MaxSumConstraint"], [["x", "y"]]),
+        ("4 - y >= x", ["MaxSumConstraint"], [["y", "x"]]),
+        # a sum or product of parameters compared to another parameter
+        ("x + y == z", ["VariableExactSumConstraint"], [["x", "y", "z"]]),
+        ("z >= x + y", ["VariableMaxSumConstraint"], [["z", "x", "y"]]),
+        ("x <= y", ["VariableMinSumConstraint"], [["x", "y"]]),
+        ("z - y == x", ["VariableExactSumConstraint"], [["z", "y", "x"]]),
+        ("x * y <= z", ["VariableMaxProdConstraint"], [["x", "y", "z"]]),
+        ("z == x * y", ["VariableExactProdConstraint"], [["z", "x", "y"]]),
+        # chained comparisons are split
+        ("1 <= x * y < 4", ["MinProdConstraint", "MaxProdConstraint"], [["x", "y"], ["x", "y"]]),
+        ("1<x<=y", ["MinSumConstraint", "VariableMinSumConstraint"], [["x"], ["x", "y"]]),
+        ("x != y != z", [function, function], [["x", "y"], ["y", "z"]]),
+        # equality of all parameters
+        ("x == y == z", ["AllEqualConstraint"], [["x", "y", "z"]]),
+        # anything else is evaluated as a function of the parameters involved
+        ("x != y", [function], [["x", "y"]]),
+        ("x + y < z", [function], [["x", "y", "z"]]),
+        ("x + x <= z", [function], [["x", "z"]]),
+        ("x * x <= z", [function], [["x", "z"]]),
+        ("x + y <= z + 1", [function], [["x", "y", "z"]]),
+        ("x - y <= 1", [function], [["x", "y"]]),
+        ("2 * x <= y", [function], [["x", "y"]]),
+        ("-x <= y", [function], [["x", "y"]]),
+        ("x % 2 == 0", [function], [["x"]]),
+        ("abs(x - y) <= 1", [function], [["x", "y"]]),
+        ("x <= y or y <= z", [function], [["x", "y", "z"]]),
+        ("x == y and y == z", [function], [["x", "y", "z"]]),
+        ("unknown + x <= y", [function], [["x", "y"]]),
+        ("1 < 2", [function], [[]]),
+    ]
+    for restriction, expected_types, expected_params in cases:
+        parsed = parse_restrictions([restriction], domains)
+        types = [function if isinstance(constraint, str) else type(constraint).__name__ for constraint, _ in parsed]
+        assert types == expected_types, restriction
+        assert [params for _, params in parsed] == expected_params, restriction
+
+    # all different and all equal apply when every parameter is involved, also for values that are not numbers
+    text_domains = {"s": ["a", "b"], "t": ["a", "c"]}
+    assert type(parse_restrictions(["s != t"], text_domains)[0][0]).__name__ == "AllDifferentConstraint"
+    assert type(parse_restrictions(["s == t"], text_domains)[0][0]).__name__ == "AllEqualConstraint"
+    assert isinstance(parse_restrictions(["s + t == 'ab'"], text_domains)[0][0], str)
+
+    # the number of a built-in constraint is the number in the restriction, with strict comparisons kept exclusive
+    assert parse_restrictions(["x + y - 1 <= 3"], domains)[0][0]._maxsum == 4
+    assert parse_restrictions(["4 - y >= x"], domains)[0][0]._maxsum == 4
+    assert parse_restrictions(["x <= 7 // 2 + 2 ** 3 - 7 % 4 - 6 / 3"], domains)[0][0]._maxsum == 6
+    assert 1 < parse_restrictions(["x > 1"], domains)[0][0]._minsum < 2
+    assert parse_restrictions(["x > 10**15"], {"x": [10**15, 10**15 + 1]})[0][0]._minsum == 10**15 + 1
+    assert parse_restrictions(["x < 10**15"], {"x": [10**15, 10**15 - 1]})[0][0]._maxsum == 10**15 - 1
+    assert isinstance(parse_restrictions(["x > inf"], {"x": [0.5], "inf": [float("inf")]})[0][0], str)
+    assert isinstance(parse_restrictions(["x > 1e400"], {"x": [0.5, 1]})[0][0], str)
+
+
+def test_restriction_that_is_not_an_expression():
+    """A restriction that is not valid Python is reported when it is compiled."""
+    import pytest
+
+    assert isinstance(parse_restrictions(["x <=> y"], {"x": [1], "y": [1]})[0][0], str)
+    with pytest.raises(SyntaxError):
+        compile_to_constraints(["x <=> y"], {"x": [1], "y": [1]})
+
+
+def test_floats_are_rounded_in_function_restrictions():
+    """Restrictions that are not mapped to a built-in constraint compare floats at the same precision as those do."""
+    def function_source(restriction: str, domains: dict) -> str:
+        parsed = parse_restrictions([restriction], domains)
+        assert len(parsed) == 1 and isinstance(parsed[0][0], str), parsed
+        return parsed[0][0]
+
+    # nothing changes when no floats can be involved in a comparison
+    integers = {"x": [1, 2], "y": [1, 2], "s": ["a", "b"]}
+    for restriction in ["2 * x == y", "x % 2 == 0 or y // 2 >= 1", "s == 'a' or x in (1, 2)", "x - y < 2 or x == y", "min(x, y, 2) > max(x - y, 0)"]:
+        expected = "def r(x, y): " if "s" not in restriction else "def r(s, x): "
+        assert function_source(restriction, integers).replace(expected, "") == f"return {restriction} \n"
+
+    # floats in the domains, in the restriction or from a division are rounded before they are compared
+    floats = {"x": [0.1, 0.2], "y": [0.3]}
+    for restriction, domains in [
+        ("2 * x == y", floats),
+        ("2 * x == 0.6000000000000001", floats),
+        ("x / y <= 2", integers),
+        ("x ** y != 4", integers),
+        ("abs(x - y) < 1", floats),
+        ("min(x, y) < max([x, y])", integers),
+    ]:
+        source = function_source(restriction, domains)
+        assert "round(" in source and restriction in source, source
+        compile(source, "<string>", "exec")
+
+    # a number in the restriction is rounded as it is parsed
+    source = function_source("2 * x == 0.6000000000000001", integers)
+    assert "return 2 * x == 0.6  # 2 * x == 0.6000000000000001" in source
+
+    def solutions(restriction: str, domains: dict) -> list:
+        problem = Problem()
+        for variable, values in domains.items():
+            problem.addVariable(variable, values)
+        problem.addConstraint(restriction)
+        return sorted(tuple(solution[v] for v in domains) for solution in problem.getSolutions())
+
+    for restriction, domains, expected in [
+        ("x + 2 * y == z", {"x": [0.1], "y": [0.1, 0.2], "z": [0.3, 0.5]}, [(0.1, 0.1, 0.3), (0.1, 0.2, 0.5)]),
+        ("x / y == 0.3", {"x": [0.3, 0.9], "y": [1, 3]}, [(0.3, 1), (0.9, 3)]),
+        ("not (2 * x == y)", {"x": [0.1, 0.15], "y": [0.2, 0.3]}, [(0.1, 0.3), (0.15, 0.2)]),
+        ("2 * x < y", {"x": [0.15, 0.1], "y": [0.30000000000000004, 0.3]}, [(0.1, 0.3), (0.1, 0.30000000000000004)]),
+        ("[v for v in (x, y) if 2 * v > 0.6] == [y]", {"x": [0.1, 0.3], "y": [0.4]}, [(0.1, 0.4), (0.3, 0.4)]),
+        # values that are not numbers are left alone
+        ("x * 1.0 == y or s == 'a'", {"x": [1], "y": [2], "s": ["a", "b"]}, [(1, 2, "a")]),
+    ]:
+        assert solutions(restriction, domains) == expected, restriction
+
+
+def test_precision_of_float_comparisons():
+    """Floats are compared at 14 significant digits and at most 12 decimals."""
+    from constraint.constraints import round_float, round_number
+    from constraint.parser import _next_distinct_number
+
+    for number, expected in [
+        (0.1 + 0.2, 0.3),
+        (1000000.1 + 0.2, 1000000.3),
+        (0.99999999999, 0.99999999999),
+        (0.9999999999999, 1.0),
+        (99.9999999999999, 100.0),
+        (1e-11, 1e-11),
+        (4e-13, 0.0),
+        (-0.1 - 0.2, -0.3),
+        (2.0**40, 2.0**40),
+        (123456789012345.6, 123456789012350.0),
+        (1e300 * 3, 3e300),
+        (float("inf"), float("inf")),
+    ]:
+        assert round_float(number) == expected, number
+    assert round_number(2**60 + 1) == 2**60 + 1 and round_number("a") == "a" and round_number(True) is True
+
+    for number, below, above in [
+        (0, -1e-12, 1e-12),
+        (0.3, 0.299999999999, 0.300000000001),
+        (1, 0.999999999999, 1.000000000001),
+        (100, 99.999999999999, 100.00000000001),
+        (-100, -100.00000000001, -99.999999999999),
+        (1000.0, 999.99999999999, 1000.0000000001),
+        (123456.7, 123456.69999999, 123456.70000001),
+    ]:
+        assert _next_distinct_number(number, False) == below, number
+        assert _next_distinct_number(number, True) == above, number
+        # the next number must be the closest one that is told apart
+        for upwards, neighbor in ((False, below), (True, above)):
+            halfway = (number + neighbor) / 2
+            assert round_float(halfway + (neighbor - number) * 0.4) == neighbor
+            assert round_float(number + (neighbor - number) * 0.4) == number
+    assert _next_distinct_number(float("inf"), True) == float("inf")
+
+
+def test_unused_helpers_are_deprecated():
+    with pytest.warns(DeprecationWarning):
+        assert is_or_evals_to_number("1 + 1") == 2
+    with pytest.warns(DeprecationWarning):
+        assert extract_operators("a + b") == ["+"]
+
+
+def test_public_names():
+    """The top-level module only exposes the public classes and functions."""
+    import constraint
+
+    public = {name for name in dir(constraint) if not name.startswith("_")}
+    submodules = {"constraints", "domain", "parser", "problem", "solvers"}
+    assert public - submodules == {
+        *constraint.constraints.__all__,
+        *constraint.domain.__all__,
+        *constraint.parser.__all__,
+        *constraint.problem.__all__,
+        *constraint.solvers.__all__,
+    }
+    for name in ("Problem", "Domain", "Variable", "Unassigned", "FunctionConstraint", "OptimizedBacktrackingSolver",
+                 "ParallelSolver", "parse_restrictions", "compile_to_constraints", "check_if_compiled"):
+        assert name in public
+    for name in ("ast", "re", "warn", "Sequence", "round_float", "is_valid", "extract_operators"):
+        assert name not in public
+
+
+@pytest.mark.parametrize("process_mode", [None, False, True])
+def test_names_available_in_string_constraints(process_mode):
+    """Only the builtins and the math module can be used in string constraints, whichever solver is used."""
+    from constraint import ParallelSolver
+
+    def solve(restriction: str) -> list:
+        problem = Problem() if process_mode is None else Problem(ParallelSolver(process_mode=process_mode))
+        problem.addVariable("x", [4, 9, 10])
+        problem.addVariable("y", ["a", "1"])
+        problem.addConstraint(restriction)
+        return sorted((solution["x"], solution["y"]) for solution in problem.getSolutions())
+
+    assert solve("math.sqrt(x) == 3") == [(9, "1"), (9, "a")]
+    assert solve("math.sqrt(x) > 2.5 and y == 'a'") == [(9, "a"), (10, "a")]
+    assert solve("abs(x - 9) <= 1 and len(y) == 1 and y.isdigit()") == [(9, "1"), (10, "1")]
+    for unavailable in ("re.match('a', y) is not None", "ast is not None and x > 0", "Problem is not None and x > 0"):
+        with pytest.raises(NameError):
+            solve(unavailable)
