@@ -316,7 +316,7 @@ def test_floats_are_rounded_in_function_restrictions():
 
     # nothing changes when no floats can be involved in a comparison
     integers = {"x": [1, 2], "y": [1, 2], "s": ["a", "b"]}
-    for restriction in ["2 * x == y", "x % 2 == 0 or y // 2 >= 1", "s == 'a' or x in (1, 2)", "x - y < 2 or x == y"]:
+    for restriction in ["2 * x == y", "x % 2 == 0 or y // 2 >= 1", "s == 'a' or x in (1, 2)", "x - y < 2 or x == y", "min(x, y, 2) > max(x - y, 0)"]:
         expected = "def r(x, y): " if "s" not in restriction else "def r(s, x): "
         assert function_source(restriction, integers).replace(expected, "") == f"return {restriction} \n"
 
@@ -327,7 +327,8 @@ def test_floats_are_rounded_in_function_restrictions():
         ("2 * x == 0.6000000000000001", floats),
         ("x / y <= 2", integers),
         ("x ** y != 4", integers),
-        ("abs(x - y) < 1", integers),
+        ("abs(x - y) < 1", floats),
+        ("min(x, y) < max([x, y])", integers),
     ]:
         source = function_source(restriction, domains)
         assert "round(" in source and restriction in source, source

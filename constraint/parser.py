@@ -95,6 +95,18 @@ def _may_be_float(expression: ast.expr, tune_params: dict) -> bool:
     float_preserving = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod)
     if isinstance(expression, ast.BinOp) and isinstance(expression.op, float_preserving):
         return _may_be_float(expression.left, tune_params) or _may_be_float(expression.right, tune_params)
+    if isinstance(expression, ast.Call) and isinstance(expression.func, ast.Name) and not expression.keywords:
+        # the names in a restriction are the parameters and the builtins, a parameter can not be called
+        if expression.func.id in ("int", "len", "bool"):
+            return False
+        arguments = expression.args
+        # min and max with a single argument take an iterable
+        if (expression.func.id == "abs" and len(arguments) == 1) or (
+            expression.func.id in ("min", "max") and len(arguments) > 1
+        ):
+            if any(isinstance(argument, ast.Starred) for argument in arguments):
+                return True
+            return any(_may_be_float(argument, tune_params) for argument in arguments)
     return True
 
 

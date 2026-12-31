@@ -358,7 +358,9 @@ class ExactSumConstraint(Constraint):
         
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):    # noqa: D102
         multipliers = self._multipliers
-        exactsum = round_number(self._exactsum)
+        exactsum = self._exactsum
+        if isinstance(exactsum, float):
+            exactsum = round(exactsum, 10)
         lower_bound = self._lower_bound
         upper_bound = self._upper_bound
         sum = 0
@@ -492,7 +494,9 @@ class VariableExactSumConstraint(Constraint):
         if self.target_var not in assignments:
             return True  # can't evaluate without target, defer to later
 
-        target_value = round_number(assignments[self.target_var])
+        target_value = assignments[self.target_var]
+        if isinstance(target_value, float):
+            target_value = round(target_value, 10)
         sum_value = 0
         missing = False
 
@@ -598,7 +602,9 @@ class MinSumConstraint(Constraint):
 
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):  # noqa: D102
         multipliers = self._multipliers
-        minsum = round_number(self._minsum)
+        minsum = self._minsum
+        if isinstance(minsum, float):
+            minsum = round(minsum, 10)
         sum = 0
         missing = False
         max_sum_missing = 0
@@ -684,7 +690,9 @@ class VariableMinSumConstraint(Constraint):
         if self.target_var not in assignments:
             return True  # can't evaluate without target, defer to later
 
-        target_value = round_number(assignments[self.target_var])
+        target_value = assignments[self.target_var]
+        if isinstance(target_value, float):
+            target_value = round(target_value, 10)
         sum_value = 0
 
         if multipliers:
@@ -809,7 +817,12 @@ class MaxSumConstraint(Constraint):
                                 domain.hideValue(value)
                         if not domain:
                             return False
-        return missing or sum <= round_number(self._maxsum)
+        if missing:
+            return True
+        maxsum = self._maxsum
+        if isinstance(maxsum, float):
+            maxsum = round(maxsum, 10)
+        return sum <= maxsum
 
 
 class VariableMaxSumConstraint(Constraint):
@@ -873,7 +886,9 @@ class VariableMaxSumConstraint(Constraint):
         if self.target_var not in assignments:
             return True  # can't evaluate without target, defer to later
 
-        target_value = round_number(assignments[self.target_var])
+        target_value = assignments[self.target_var]
+        if isinstance(target_value, float):
+            target_value = round(target_value, 10)
         sum_value = 0
 
         if multipliers:
@@ -951,7 +966,9 @@ class ExactProdConstraint(Constraint):
                     domain.remove(value)
 
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):    # noqa: D102
-        exactprod = round_number(self._exactprod)
+        exactprod = self._exactprod
+        if isinstance(exactprod, float):
+            exactprod = round(exactprod, 10)
         prod = 1
         missing = False
         missing_lt1 = []
@@ -1061,7 +1078,9 @@ class VariableExactProdConstraint(Constraint):
         if self.target_var not in assignments:
             return True
 
-        target_value = round_number(assignments[self.target_var])
+        target_value = assignments[self.target_var]
+        if isinstance(target_value, float):
+            target_value = round(target_value, 10)
         assigned_product = 1
         unassigned_vars = []
 
@@ -1129,7 +1148,9 @@ class MinProdConstraint(Constraint):
                 return True
 
         # with each variable assigned, sum the values
-        minprod = round_number(self._minprod)
+        minprod = self._minprod
+        if isinstance(minprod, float):
+            minprod = round(minprod, 10)
         prod = 1
         for variable in variables:
             prod *= assignments[variable]
@@ -1191,7 +1212,9 @@ class VariableMinProdConstraint(Constraint):
         if self.target_var not in assignments:
             return True  # Can't evaluate yet
 
-        target_value = round_number(assignments[self.target_var])
+        target_value = assignments[self.target_var]
+        if isinstance(target_value, float):
+            target_value = round(target_value, 10)
         assigned_prod = 1
         unassigned = []
 
@@ -1285,7 +1308,9 @@ class MaxProdConstraint(Constraint):
                     domain.remove(value)
 
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):    # noqa: D102
-        maxprod = round_number(self._maxprod)
+        maxprod = self._maxprod
+        if isinstance(maxprod, float):
+            maxprod = round(maxprod, 10)
         prod = 1
         missing = False
         missing_lt1 = []
@@ -1375,7 +1400,9 @@ class VariableMaxProdConstraint(Constraint):
         if self.target_var not in assignments:
             return True  # Can't evaluate yet
 
-        target_value = round_number(assignments[self.target_var])
+        target_value = assignments[self.target_var]
+        if isinstance(target_value, float):
+            target_value = round(target_value, 10)
         assigned_prod = 1
         unassigned = []
 
