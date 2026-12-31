@@ -25,3 +25,6 @@ jobs:
         steps:
             - id: deployment
               uses: sphinx-notes/pages@v3
+              with:
+                  # the pinned requirements in docs/requirements.txt need Python 3.13 or newer
+                  python_version: "3.13"

@@ -71,10 +71,13 @@ optional = true
 [tool.poetry.requires-plugins]
 poetry-plugin-export = ">=1.10"
 [tool.poetry.group.docs.dependencies]
-sphinx = ">=8.0.0"                       # can be updated to >=9.*.* when Python 3.12 is dropped
-sphinx-autodoc-typehints = ">=3.0.0"
-sphinx_rtd_theme = "^3.0.2"
-sphinx-pyproject = "^0.3.0"
+# the documentation is built with Python 3.13 or newer: docutils without known security advisories (>=0.23.1)
+# needs Sphinx 9.2, which needs Python 3.13
+sphinx = { version = ">=9.2.0", python = ">=3.13" }
+docutils = { version = ">=0.23.1", python = ">=3.13" }
+sphinx-autodoc-typehints = { version = ">=3.0.0", python = ">=3.13" }
+sphinx_rtd_theme = { version = "^3.1.1", python = ">=3.13" }
+sphinx-pyproject = { version = "^0.3.0", python = ">=3.13" }
 
 # ATTENTION: if anything is changed here, run `poetry update`
 [tool.poetry.group.dev.dependencies]
