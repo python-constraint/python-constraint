@@ -102,15 +102,10 @@ class Problem:
         if variable in self._variables:
             msg = f"Tried to insert duplicated variable {repr(variable)}"
             raise ValueError(msg)
-        if not isinstance(variable, (list, tuple, Domain)) and not hasattr(domain, "__getitem__"):
-            domain = list(domain)
         if isinstance(domain, Domain):
             domain = copy.deepcopy(domain)
-        elif hasattr(domain, "__getitem__"):
-            domain = Domain(domain)
         else:
-            msg = "Domains must be instances of subclasses of the Domain class"
-            raise TypeError(msg)
+            domain = Domain(domain)
         if not domain:
             raise ValueError("Domain is empty")
         self._variables[variable] = domain

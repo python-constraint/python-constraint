@@ -27,6 +27,14 @@ def test_addVariable_support_domain_subclasses():
     assert solution in possible_solutions
 
 
+def test_add_variable_with_tuple_key_and_set_domain():
+    problem = Problem()
+    cell = (0, 1)
+    problem.addVariable(cell, {1, 2})
+
+    assert {solution[cell] for solution in problem.getSolutions()} == {1, 2}
+
+
 def test_ordered_solutions_with_one_requested_variable():
     problem = Problem()
     problem.addVariable("x", [1])
