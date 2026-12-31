@@ -20,6 +20,7 @@ from constraint import (
     BacktrackingSolver,
     ExactProdConstraint,
     ExactSumConstraint,
+    FunctionConstraint,
     InSetConstraint,
     MaxProdConstraint,
     MaxSumConstraint,
@@ -38,6 +39,7 @@ from constraint import (
     VariableMaxSumConstraint,
     VariableMinProdConstraint,
     VariableMinSumConstraint,
+    compile_to_constraints,
 )
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -81,7 +83,7 @@ def product_of(values):
 
 
 def rounded(value):
-    """Mirror the library's convention of rounding float results to 10 decimals before comparing."""
+    """Mirror the library's convention of rounding floats to 10 decimals before comparing them."""
     return round(value, 10) if isinstance(value, float) else value
 
 
@@ -172,7 +174,7 @@ def make_case(family: str, pool_name: str, rng: Lcg):
             domains,
             lambda: FIXED_SUM[kind](target, multipliers),
             variables,
-            lambda a: compare(rounded(sum(a[v] * m for v, m in zip(variables, multipliers))), target),
+            lambda a: compare(rounded(sum(a[v] * m for v, m in zip(variables, multipliers))), rounded(target)),
             f"{kind}SumConstraint({target}, {multipliers}) on {variables}",
         )
     if family.startswith("Variable"):
@@ -183,7 +185,7 @@ def make_case(family: str, pool_name: str, rng: Lcg):
             domains,
             lambda: cls(target_variable, operands),
             variables,
-            lambda a: compare(rounded(aggregate(a[v] for v in operands)), a[target_variable]),
+            lambda a: compare(rounded(aggregate(a[v] for v in operands)), rounded(a[target_variable])),
             f"{cls.__name__}({target_variable!r}, {operands})",
         )
     if family.endswith("Sum") or family.endswith("Prod"):
@@ -193,7 +195,7 @@ def make_case(family: str, pool_name: str, rng: Lcg):
             domains,
             lambda: cls(target),
             variables,
-            lambda a: compare(rounded(aggregate(a[v] for v in variables)), target),
+            lambda a: compare(rounded(aggregate(a[v] for v in variables)), rounded(target)),
             f"{cls.__name__}({target}) on {variables}",
         )
     if family == "AllDifferent":
@@ -319,6 +321,7 @@ D_POS = {"x": [1, 2, 3, 4], "y": [1, 2, 3, 4], "z": [1, 2, 3, 4, 8, 16]}
 D_SIGNED = {"x": [-2, -1, 1, 2], "y": [-2, -1, 1, 2], "z": [-4, -2, -1, 1, 2, 4]}
 D_ZERO = {"x": [0, 1, 2], "y": [0, 1, 2], "z": [0, 1, 2, 4]}
 D_LARGE = {"x": [16384, 20000, 30000], "y": [1, 2]}
+D_HUGE = {"x": [3000000, 4000000, 2**60, 2**60 + 1], "y": [1, 2]}
 D_FLOAT = {"x": [1.5, 2.5, 3.0], "y": [0.1, 0.2, 0.3], "z": [0.3, 0.5, 3.2]}
 D_TEXT = {"s": ["a", "b"], "t": ["a", "c"], "n": [1, 2]}
 D_BOOL = {"b": [True, False], "n": [1, 2]}
@@ -457,6 +460,10 @@ STRING_CASES: list[tuple[str, dict, list[str]]] = [
     ("no-variables-true", D_ZERO, ["1 < 2"]),
     ("no-variables-false", D_ZERO, ["1 > 2"]),
     ("no-variables-in-chain", D_ZERO, ["x <= 1 < 2"]),
+    ("strict-lt-huge", D_HUGE, ["x < 4000000"]),
+    ("strict-gt-huge", D_HUGE, ["x > 3000000"]),
+    ("strict-prod-lt-huge", D_HUGE, ["x * y < 4000000"]),
+    ("strict-lt-huge-float", {"x": [3000000.5, 4000000.0, 4000000.5], "y": [1, 2]}, ["x < 4000000"]),
 ]
 
 # case id -> reason. Add an entry to mark a case as a strict expected failure.
@@ -600,3 +607,64 @@ def test_unsatisfiable_callable_constraint_gives_no_solutions():
     assert problem.getSolutions() == []
     assert problem.getSolution() is None
     assert list(problem.getSolutionIter()) == []
+
+
+FLOAT_FORMS = [
+    # (domains, restriction mapped to a built-in constraint, the same restriction evaluated as a function, satisfied)
+    ({"a": [0.1], "b": [0.2]}, "a + b == 0.3", "1.0 * a + b == 0.3", True),
+    ({"a": [0.1], "b": [0.2]}, "a + b <= 0.3", "1.0 * a + b <= 0.3", True),
+    ({"a": [0.1], "b": [0.2]}, "a + b < 0.3", "1.0 * a + b < 0.3", False),
+    ({"a": [0.1], "b": [0.7]}, "a + b >= 0.8", "1.0 * a + b >= 0.8", True),
+    ({"a": [0.1], "b": [0.7]}, "a + b > 0.8", "1.0 * a + b > 0.8", False),
+    ({"a": [0.1], "b": [3.0]}, "a * b == 0.3", "1.0 * a * b == 0.3", True),
+    ({"a": [0.1], "b": [0.2], "c": [0.3]}, "a + b == c", "1.0 * a + b == c", True),
+    ({"a": [0.1], "b": [0.2], "c": [0.3]}, "a + b <= c", "1.0 * a + b <= c", True),
+    ({"a": [0.1], "b": [3.0], "c": [0.3]}, "a * b >= c", "1.0 * a * b >= c", True),
+    ({"a": [1 / 3], "c": [1 / 3]}, "a == c", "1.0 * a == c", True),
+    ({"a": [1 / 3], "c": [1 / 3]}, "a <= c", "1.0 * a <= c", True),
+    ({"a": [1 / 3], "c": [1 / 3]}, "a >= c", "1.0 * a >= c", True),
+    ({"a": [1 / 6], "b": [1 / 6], "c": [1 / 3]}, "a + b == c", "1.0 * a + b == c", True),
+    ({"a": [2 / 3]}, f"a == {2 / 3!r}", f"1.0 * a == {2 / 3!r}", True),
+    ({"a": [2 / 3]}, f"a >= {2 / 3!r}", f"1.0 * a >= {2 / 3!r}", True),
+    ({"a": [2 / 3]}, f"a < {2 / 3!r}", f"1.0 * a < {2 / 3!r}", False),
+    ({"a": [1.00000000001], "b": [1.0]}, "a + b > 2", "1.0 * a + b > 2", False),
+    ({"a": [1.00000000001], "b": [1.0]}, "a + b == 2", "1.0 * a + b == 2", True),
+    ({"a": [0.99999999999]}, "a < 1", "1.0 * a < 1", False),
+    ({"a": [0.9999999]}, "a < 1", "1.0 * a < 1", True),
+    ({"a": [1, 2], "b": [1.5]}, "a < b", "1.0 * a < b", None),
+    ({"a": [1]}, "a <= 0.99999999999", "1.0 * a <= 0.99999999999", True),
+    ({"a": [1]}, "a == 0.99999999999", "1.0 * a == 0.99999999999", True),
+    ({"a": [1], "b": [2]}, "a + b >= 3.00000000001", "1.0 * a + b >= 3.00000000001", True),
+    ({"a": [0.1], "b": [0.2], "c": [0.3]}, "a + b >= c", "1.0 * a + b >= c", True),
+]
+
+
+@pytest.mark.parametrize("domains, mapped, function, satisfied", FLOAT_FORMS)
+def test_float_comparisons_do_not_depend_on_the_form(domains: dict, mapped: str, function: str, satisfied):
+    """Floats are compared at 10 decimals, whether a restriction is mapped to a built-in constraint or not."""
+    assert isinstance(compile_to_constraints([function], domains)[0][0], FunctionConstraint)
+    solvers = dict(SOLVERS, **{"parallel-processes": lambda: ParallelSolver(process_mode=True)})
+    results = {}
+    for restriction in (mapped, function):
+        for solver_name, make_solver in solvers.items():
+            problem = Problem(make_solver())
+            for variable, values in domains.items():
+                problem.addVariable(variable, values)
+            problem.addConstraint(restriction)
+            results[restriction, solver_name] = sorted(tuple(s[v] for v in domains) for s in problem.getSolutions())
+    assert len({tuple(result) for result in results.values()}) == 1, results
+    if satisfied is not None:
+        assert bool(next(iter(results.values()))) == satisfied
+
+
+def test_float_bounds_of_builtin_constraints_are_rounded():
+    """A built-in constraint must accept a float that equals its bound, also with more than 10 decimals."""
+    for value in (1 / 3, 2 / 3, 0.1 + 0.2, 1e-11, 123456.123456789012):
+        for constraint in (ExactSumConstraint, MinSumConstraint, MaxSumConstraint):
+            for domains in ({"a": [value]}, {"a": [value], "b": [0.0]}, {"a": [0.0], "b": [value]}):
+                found = solve(domains, [(constraint(value), list(domains))], OptimizedBacktrackingSolver())
+                assert len(found) == 1, (constraint.__name__, value, domains)
+        for constraint in (ExactProdConstraint, MinProdConstraint, MaxProdConstraint):
+            for domains in ({"a": [value], "b": [1.0]}, {"a": [1.0], "b": [value]}):
+                found = solve(domains, [(constraint(value), list(domains))], OptimizedBacktrackingSolver())
+                assert len(found) == 1, (constraint.__name__, value, domains)

@@ -33,7 +33,7 @@ from constraint.constraints import (
 # comparison operators that can be mapped to the built-in numeric constraints
 _NUMERIC_COMPARATORS = (ast.Eq, ast.LtE, ast.GtE, ast.Lt, ast.Gt)
 # offset used to map '>' to '>=' and '<' to '<='
-_STRICT_OFFSET = 1e-12
+_STRICT_OFFSET = 1e-10
 
 
 def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple[Constraint | str, list[str]]]:
@@ -70,6 +70,8 @@ def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple
                 finalized_constraint = _to_equality_constraint(part, params_used, tune_params)
             if finalized_constraint is None:
                 # we must turn it into a general function that only takes its relevant parameters
+                # floats are compared at the same number of decimals as the built-in constraints do
+                source = _round_compared_floats(part, source, tune_params)
                 finalized_constraint = _to_function_source(source, params_used)
             parsed_restrictions.append((finalized_constraint, params_used))
 
@@ -80,6 +82,80 @@ def _to_function_source(source: str, params: list[str]) -> str:
     """Wraps the restriction in the source of a function that takes the parameters involved."""
     # without parameters, the function is called with the values of all variables
     return f"def r({', '.join(params) if params else '*_'}): return {source} \n"
+
+
+def _may_be_float(expression: ast.expr, tune_params: dict) -> bool:
+    """Checks whether the value of the expression can be a float, erring on the side of True."""
+    if isinstance(expression, ast.Constant):
+        return isinstance(expression.value, float)
+    if isinstance(expression, ast.Name) and expression.id in tune_params:
+        return any(isinstance(value, float) for value in tune_params[expression.id])
+    if isinstance(expression, ast.UnaryOp) and isinstance(expression.op, (ast.UAdd, ast.USub)):
+        return _may_be_float(expression.operand, tune_params)
+    float_preserving = (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod)
+    if isinstance(expression, ast.BinOp) and isinstance(expression.op, float_preserving):
+        return _may_be_float(expression.left, tune_params) or _may_be_float(expression.right, tune_params)
+    return True
+
+
+def _round_compared_floats(expression: ast.expr, source: str, tune_params: dict) -> str:
+    """Returns the source of the restriction in which floats are rounded to 10 decimals before they are compared.
+
+    This is what the built-in constraints do, so that a restriction gives the same result whether or not it can be
+    mapped to a built-in constraint. The source is returned as it is if no floats can be involved in a comparison.
+    """
+    used_names = {node.id for node in ast.walk(expression) if isinstance(node, ast.Name)}
+    rounded_comparisons = []
+
+    for comparison in [node for node in ast.walk(expression) if isinstance(node, ast.Compare)]:
+        operands = [comparison.left, *comparison.comparators]
+        numeric = [isinstance(op, (ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE)) for op in comparison.ops]
+        for index, operand in enumerate(operands):
+            # an operand is rounded if it is part of a numeric comparison and can be a float
+            if not any(numeric[max(index - 1, 0) : index + 1]) or not _may_be_float(operand, tune_params):
+                continue
+            if isinstance(operand, ast.Constant):
+                # a number in the restriction can be rounded right away
+                rounded_comparisons.append((comparison, index, ast.Constant(value=round(operand.value, 10))))
+                continue
+            name = f"_{len(rounded_comparisons)}"
+            while name in used_names:
+                name = "_" + name
+            used_names.add(name)
+            # (round(_0, 10) if isinstance((_0 := operand), float) else _0)
+            rounded = ast.IfExp(
+                test=ast.Call(
+                    func=ast.Name(id="isinstance", ctx=ast.Load()),
+                    args=[
+                        ast.NamedExpr(target=ast.Name(id=name, ctx=ast.Store()), value=operand),
+                        ast.Name(id="float", ctx=ast.Load()),
+                    ],
+                    keywords=[],
+                ),
+                body=ast.Call(
+                    func=ast.Name(id="round", ctx=ast.Load()),
+                    args=[ast.Name(id=name, ctx=ast.Load()), ast.Constant(value=10)],
+                    keywords=[],
+                ),
+                orelse=ast.Name(id=name, ctx=ast.Load()),
+            )
+            rounded_comparisons.append((comparison, index, rounded))
+
+    if len(rounded_comparisons) == 0:
+        return source
+    for comparison, index, rounded in rounded_comparisons:
+        if index == 0:
+            comparison.left = rounded
+        else:
+            comparison.comparators[index - 1] = rounded
+    rounded_source = ast.unparse(ast.fix_missing_locations(expression))
+    try:
+        compile(rounded_source, "<string>", "eval")
+    except SyntaxError:
+        # the rounding can not be expressed everywhere, e.g. in the iterable of a comprehension
+        return source
+    # keep the restriction as it was written in the source for reference
+    return rounded_source if "\n" in source else f"{rounded_source}  # {source}"
 
 
 def _params_used(expression: ast.expr, tune_params: dict) -> list[str]:
