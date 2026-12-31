@@ -1,13 +1,28 @@
 """Module containing the code for the problem solvers."""
 
 import random
-from types import FunctionType
 from constraint.domain import Domain
-from constraint.constraints import Constraint, FunctionConstraint, CompilableFunctionConstraint
+from constraint.constraints import (
+    CompilableFunctionConstraint,
+    Constraint,
+    FunctionConstraint,
+    compile_function_source,
+)
 from collections.abc import Hashable
 
 # for parallel solver
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+
+__all__ = [
+    "getArcs",
+    "doArc8",
+    "Solver",
+    "BacktrackingSolver",
+    "OptimizedBacktrackingSolver",
+    "RecursiveBacktrackingSolver",
+    "MinConflictsSolver",
+    "ParallelSolver",
+]
 
 
 def getArcs(domains: dict, constraints: list[tuple]) -> dict:
@@ -755,10 +770,7 @@ def is_valid(assignment: dict[Hashable, any], constraints_lookup: list[tuple[Con
 
 def compile_to_function(constraint: CompilableFunctionConstraint) -> FunctionConstraint:
     """Compile a CompilableFunctionConstraint to a function, wrapped by a FunctionConstraint."""
-    func_string = constraint._func
-    code_object = compile(func_string, "<string>", "exec")
-    func = FunctionType(code_object.co_consts[0], globals())
-    return FunctionConstraint(func)
+    return FunctionConstraint(compile_function_source(constraint._func))
     
 def sequential_recursive_backtrack(assignment: dict[Hashable, any], unassigned_vars: list[Hashable], domains: dict[Hashable, Domain], constraint_lookup: dict[Hashable, list[tuple[Constraint, Hashable]]]) -> list[dict[Hashable, any]]:     # noqa E501
     """Sequential recursive backtracking function for subproblems."""

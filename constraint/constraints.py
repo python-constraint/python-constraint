@@ -1,9 +1,34 @@
 """Module containing the code for constraint definitions."""
 
+import math
 from collections.abc import Callable, Sequence
 from types import FunctionType
 
 from constraint.domain import Unassigned
+
+__all__ = [
+    "Constraint",
+    "FunctionConstraint",
+    "CompilableFunctionConstraint",
+    "AllDifferentConstraint",
+    "AllEqualConstraint",
+    "ExactSumConstraint",
+    "VariableExactSumConstraint",
+    "MinSumConstraint",
+    "VariableMinSumConstraint",
+    "MaxSumConstraint",
+    "VariableMaxSumConstraint",
+    "ExactProdConstraint",
+    "VariableExactProdConstraint",
+    "MinProdConstraint",
+    "VariableMinProdConstraint",
+    "MaxProdConstraint",
+    "VariableMaxProdConstraint",
+    "InSetConstraint",
+    "NotInSetConstraint",
+    "SomeInSetConstraint",
+    "SomeNotInSetConstraint",
+]
 
 
 class Constraint:
@@ -206,8 +231,7 @@ class CompilableFunctionConstraint(Constraint):
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict):     # noqa: D102
         if len(variables) == 1:
             # constraints on a single variable are applied to its domain here, which requires compiling it first
-            code_object = compile(self._func, "<string>", "exec")
-            compiled = FunctionConstraint(FunctionType(code_object.co_consts[0], globals()), self._assigned)
+            compiled = FunctionConstraint(compile_function_source(self._func), self._assigned)
             variable = variables[0]
             domain = domains[variable]
             for value in domain[:]:
@@ -1637,6 +1661,15 @@ class SomeNotInSetConstraint(Constraint):
 
 
 # Utility functions
+
+def compile_function_source(source: str) -> Callable:
+    """Compile the source of a function, as generated for string constraints, to that function.
+
+    Next to the builtins, only the `math` module is available to the function, independent of where it is compiled.
+    """
+    code_object = compile(source, "<string>", "exec")
+    return FunctionType(code_object.co_consts[0], {"math": math})
+
 
 def rounding_tolerance(variables: Sequence, domains: dict, multipliers: Sequence) -> int | float:
     """Margin for pruning on sums of floats, as only complete sums are rounded (see `round_float`) before comparing.

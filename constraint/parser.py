@@ -3,7 +3,7 @@
 import ast
 import math
 import re
-from types import FunctionType
+from warnings import warn
 
 from constraint.constraints import (
     AllDifferentConstraint,
@@ -28,11 +28,18 @@ from constraint.constraints import (
     VariableMaxSumConstraint,
     VariableMinProdConstraint,
     VariableMinSumConstraint,
+    compile_function_source,
     round_float,
     round_number,
 )
 
 
+__all__ = [
+    "parse_restrictions",
+    "compile_to_constraints",
+]
+
+_DEPRECATION_MESSAGE = "{} is no longer used by the parser and will be removed in a future version"
 # comparison operators that can be mapped to the built-in numeric constraints
 _NUMERIC_COMPARATORS = (ast.Eq, ast.LtE, ast.GtE, ast.Lt, ast.Gt)
 
@@ -415,9 +422,7 @@ def compile_to_constraints(
             if picklable:
                 constraint = CompilableFunctionConstraint(restriction)
             else:
-                code_object = compile(restriction, "<string>", "exec")
-                func = FunctionType(code_object.co_consts[0], globals())
-                constraint = FunctionConstraint(func)
+                constraint = FunctionConstraint(compile_function_source(restriction))
             compiled_constraints.append((constraint, params_used, restriction))
         elif isinstance(restriction, Constraint):
             # otherwise it already is a Constraint, pass it directly
@@ -441,7 +446,11 @@ def parse_expression(s: str) -> ast.expr | None:
 
 
 def is_or_evals_to_number(s: str) -> int | float | None:
-    """Check if the string is a number or can be evaluated to a number."""
+    """Check if the string is a number or can be evaluated to a number.
+
+    Deprecated: this function is no longer used by the parser and will be removed in a future version.
+    """
+    warn(_DEPRECATION_MESSAGE.format("is_or_evals_to_number"), DeprecationWarning, stacklevel=2)
     try:
         # check if it's a number or solvable to a number (e.g. '32*2')
         number = eval(s)
@@ -453,7 +462,11 @@ def is_or_evals_to_number(s: str) -> int | float | None:
 
 
 def extract_operators(expr: str) -> list[str]:
-    """Extracts all operators from an expression string."""
+    """Extracts all operators from an expression string.
+
+    Deprecated: this function is no longer used by the parser and will be removed in a future version.
+    """
+    warn(_DEPRECATION_MESSAGE.format("extract_operators"), DeprecationWarning, stacklevel=2)
     # Regex for all supported binary operators:
     # supported_operators = ["**", "*", "+", "-", "/"]
 

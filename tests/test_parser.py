@@ -1,3 +1,5 @@
+import pytest
+
 from constraint import (
     Problem,
     compile_to_constraints,
@@ -157,6 +159,7 @@ def test_compile_non_numeric():
             assert r_str is None
 
 
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_is_or_evals_to_number():
     # Test cases where the expression evaluates to a number
     assert is_or_evals_to_number(" 42 ") == 42
@@ -172,6 +175,7 @@ def test_is_or_evals_to_number():
     assert is_or_evals_to_number("3 + 2j") is None
 
 
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_extract_operators():
     expression_and_solutions = [
         ("-3<=x+y", ["+"]),  # should find: +
@@ -398,3 +402,50 @@ def test_precision_of_float_comparisons():
             assert round_float(halfway + (neighbor - number) * 0.4) == neighbor
             assert round_float(number + (neighbor - number) * 0.4) == number
     assert _next_distinct_number(float("inf"), True) == float("inf")
+
+
+def test_unused_helpers_are_deprecated():
+    with pytest.warns(DeprecationWarning):
+        assert is_or_evals_to_number("1 + 1") == 2
+    with pytest.warns(DeprecationWarning):
+        assert extract_operators("a + b") == ["+"]
+
+
+def test_public_names():
+    """The top-level module only exposes the public classes and functions."""
+    import constraint
+
+    public = {name for name in dir(constraint) if not name.startswith("_")}
+    submodules = {"constraints", "domain", "parser", "problem", "solvers"}
+    assert public - submodules == {
+        *constraint.constraints.__all__,
+        *constraint.domain.__all__,
+        *constraint.parser.__all__,
+        *constraint.problem.__all__,
+        *constraint.solvers.__all__,
+    }
+    for name in ("Problem", "Domain", "Variable", "Unassigned", "FunctionConstraint", "OptimizedBacktrackingSolver",
+                 "ParallelSolver", "parse_restrictions", "compile_to_constraints", "check_if_compiled"):
+        assert name in public
+    for name in ("ast", "re", "warn", "Sequence", "round_float", "is_valid", "extract_operators"):
+        assert name not in public
+
+
+@pytest.mark.parametrize("process_mode", [None, False, True])
+def test_names_available_in_string_constraints(process_mode):
+    """Only the builtins and the math module can be used in string constraints, whichever solver is used."""
+    from constraint import ParallelSolver
+
+    def solve(restriction: str) -> list:
+        problem = Problem() if process_mode is None else Problem(ParallelSolver(process_mode=process_mode))
+        problem.addVariable("x", [4, 9, 10])
+        problem.addVariable("y", ["a", "1"])
+        problem.addConstraint(restriction)
+        return sorted((solution["x"], solution["y"]) for solution in problem.getSolutions())
+
+    assert solve("math.sqrt(x) == 3") == [(9, "1"), (9, "a")]
+    assert solve("math.sqrt(x) > 2.5 and y == 'a'") == [(9, "a"), (10, "a")]
+    assert solve("abs(x - 9) <= 1 and len(y) == 1 and y.isdigit()") == [(9, "1"), (10, "1")]
+    for unavailable in ("re.match('a', y) is not None", "ast is not None and x > 0", "Problem is not None and x > 0"):
+        with pytest.raises(NameError):
+            solve(unavailable)

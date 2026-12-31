@@ -10,6 +10,10 @@ from constraint.domain import Domain
 from constraint.parser import compile_to_constraints
 from constraint.solvers import OptimizedBacktrackingSolver, ParallelSolver, Solver
 
+__all__ = [
+    "Problem",
+]
+
 try:
     from sys import _is_gil_enabled
     freethreading = not _is_gil_enabled()
@@ -237,7 +241,11 @@ class Problem:
         return self._solver.getSolutionIter(domains, constraints, vconstraints)
 
     def getSolutionsOrderedList(self, order: list[str] = None) -> list[tuple]:
-        """Returns the solutions as a list of tuples, with each solution tuple ordered according to `order`."""
+        """Returns the solutions as a list of tuples, with each solution tuple ordered according to `order`.
+
+        Without `order`, the values in each tuple are in the order in which the solver assigned the variables,
+        which is not necessarily the order in which the variables were added. Pass `order` to rely on the positions.
+        """
         solutions: list[dict] = self.getSolutions()
         if order is None:
             return list(tuple(solution.values()) for solution in solutions)
