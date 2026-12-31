@@ -531,8 +531,9 @@ def test_solution_apis_agree():
         assert len(solutions) == 6
         ordered = problem.getSolutionsOrderedList(order=["c", "a", "b"])
         assert sorted(ordered) == sorted((s["c"], s["a"], s["b"]) for s in solutions)
-        # without an order, the tuples follow the solver's variable order, which is not the order of definition
-        assert sorted(problem.getSolutionsOrderedList()) == sorted(tuple(s.values()) for s in solutions)
+        # without an order, the tuples follow the order in which the variables were added
+        assert sorted(problem.getSolutionsOrderedList()) == sorted((s["a"], s["b"], s["c"]) for s in solutions)
+        assert list(problem.getSolution()) == ["a", "b", "c"]
         assert sorted(problem.getSolutionsOrderedList(order=["b"])) == sorted((s["b"],) for s in solutions)
         as_list, as_dict, size = problem.getSolutionsAsListDict(order=["c", "a", "b"])
         assert as_list == list(as_dict) and size == len(solutions)

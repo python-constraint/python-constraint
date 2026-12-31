@@ -92,3 +92,23 @@ def test_addVariable_string_constraints():
 
     assert solution in possible_solutions
 
+
+
+def test_solution_variable_order_is_order_of_definition():
+    """A single solution and the default ordered list follow the order in which the variables were added (#102)."""
+    problem = Problem()
+    problem.addVariables(range(16), ["a", "b"])
+    for index in range(16):
+        if index % 4 < 3:
+            problem.addConstraint(lambda left, right: left != right, [index, index + 1])
+        if index < 12:
+            problem.addConstraint(lambda upper, lower: upper != lower, [index, index + 4])
+
+    solution = problem.getSolution()
+    assert list(solution) == list(range(16))
+    assert "".join(solution.values()) in ("abab" "baba" "abab" "baba", "baba" "abab" "baba" "abab")
+
+    by_variable = sorted(tuple(s[i] for i in range(16)) for s in problem.getSolutions())
+    assert sorted(problem.getSolutionsOrderedList()) == by_variable
+    assert sorted(problem.getSolutionsOrderedList(list(range(16)))) == by_variable
+    assert len(by_variable) == 2

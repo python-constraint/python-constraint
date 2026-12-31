@@ -188,12 +188,16 @@ class Problem:
             {'a': 42}
 
         Returns:
-            dictionary mapping variables to values: Solution for the problem
+            dictionary mapping variables to values: Solution for the problem,
+            with the variables in the order in which they were added
         """
         domains, constraints, vconstraints = self._getArgs(picklable=self._solver.requires_pickling)
         if not domains:
             return None
-        return self._solver.getSolution(domains, constraints, vconstraints)
+        solution = self._solver.getSolution(domains, constraints, vconstraints)
+        if solution is None:
+            return None
+        return {variable: solution[variable] for variable in self._variables}
 
     def getSolutions(self):
         """Find and return all solutions to the problem.
@@ -205,6 +209,11 @@ class Problem:
             >>> problem.addVariables(["a"], [42])
             >>> problem.getSolutions()
             [{'a': 42}]
+
+        Each solution maps every variable to its value, so look values up by variable (``solution["a"]``).
+        The order of the variables within a solution is the order in which the solver assigned them, which is not
+        necessarily the order in which they were added: do not rely on the position in ``solution.values()``.
+        Use :py:meth:`getSolutionsOrderedList` for tuples of values in a fixed order.
 
         Returns:
             list of dictionaries mapping variables to values: All solutions for the problem
@@ -229,6 +238,9 @@ class Problem:
             Traceback (most recent call last):
                 ...
             StopIteration
+
+        As with :py:meth:`getSolutions`, the order of the variables within a solution is not necessarily the order
+        in which they were added, so look values up by variable.
         """
         domains, constraints, vconstraints = self._getArgs(picklable=self._solver.requires_pickling)
         if not domains:
@@ -238,12 +250,14 @@ class Problem:
     def getSolutionsOrderedList(self, order: list[str] = None) -> list[tuple]:
         """Returns the solutions as a list of tuples, with each solution tuple ordered according to `order`.
 
-        Without `order`, the values in each tuple are in the order in which the solver assigned the variables,
-        which is not necessarily the order in which the variables were added. Pass `order` to rely on the positions.
+        Without `order`, the values in each tuple are in the order in which the variables were added to the problem.
         """
-        solutions: list[dict] = self.getSolutions()
+        domains, constraints, vconstraints = self._getArgs(picklable=self._solver.requires_pickling)
+        if not domains:
+            return []
+        solutions: list[dict] = self._solver.getSolutions(domains, constraints, vconstraints)
         if order is None:
-            return list(tuple(solution.values()) for solution in solutions)
+            order = list(self._variables)
         if len(order) == 1:
             return [(solution[order[0]],) for solution in solutions]
         get_in_order = itemgetter(*order)
