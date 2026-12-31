@@ -126,8 +126,8 @@ The three ways are interchangeable in most cases, but they differ in a few detai
      - Function
    * - Floats are compared
      - rounded
-     - rounded
-     - exactly
+     - rounded in the sum and product constraints, as they are in the others
+     - as they are
    * - Names that can be used
      - variables, Python builtins, ``math``
      - n/a
@@ -148,7 +148,14 @@ In strings and in the built-in sum and product constraints, floats are rounded t
 This absorbs the representation error of floats, so that ``"a + b == 0.3"`` holds for 0.1 and 0.2, which is not the case in plain Python.
 It also means that two floats which only differ beyond that precision are treated as equal, and that values smaller than ``5e-13`` are treated as zero.
 Integers are always compared exactly.
+Floats of 15 digits and more are rounded to a whole number instead, so that a float which holds a whole number is equal to that integer at any magnitude.
+
+In a string, this applies to the comparison operators and to ``in`` and ``not in`` with a list, tuple or set that is written out, as in ``"x in [0.1, 0.3]"``.
+It does not depend on how the string is translated: ``"a == b"`` and ``"a != b"`` round floats whether or not they involve all variables.
+
+Everything else compares the values as they are.
 A function is evaluated as it is written, so ``lambda a, b: a + b == 0.3`` does not hold for 0.1 and 0.2.
+The built-in constraints other than the sum and product constraints, such as :any:`AllEqualConstraint`, :any:`AllDifferentConstraint` and :any:`InSetConstraint`, work on values of any type and do not round either: ``AllEqualConstraint`` does not hold for ``0.1 + 0.2`` and ``0.3``, while ``"a == b"`` does.
 
 Chained comparisons
 ~~~~~~~~~~~~~~~~~~~
