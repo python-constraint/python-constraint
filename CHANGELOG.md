@@ -3,7 +3,12 @@
 All notable changes to this code base will be documented in this file, for every released major and minor version. For all versions, see [releases](https://github.com/python-constraint/python-constraint/releases). 
 
 ### Unreleased
-- Compute integer bounds for fixed-target sum constraints in a linear number of variable visits during preprocessing.
+- Rewrote the parser for string constraints to work on the syntax tree of the expression instead of on its text. The same forms are mapped to built-in constraints as before, now independent of whitespace and brackets, and also with numbers on the side of the variables (e.g. `x + y - 1 <= 3`) or a constant expression on the other side (e.g. `x * y <= 2 * 3`).
+- Fixed string constraints in which a variable recurs in a sum or product compared to another variable (e.g. `x + x >= y`, `x * x >= y`) dropping valid solutions; these are now evaluated as written.
+- Fixed string constraints without variables (e.g. `1 < 2`) raising a `TypeError`.
+- Floats are now compared at 10 decimals in every string constraint, also when it is evaluated as a function instead of mapped to a built-in constraint, so that e.g. `a + b == c` and `2 * a + b == c` treat `0.1 + 0.2 == 0.3` alike. Constraints given as Python functions are evaluated as written.
+- Fixed built-in sum and product constraints rounding the sum or product to 10 decimals but not the bound or target they compare it to, which dropped valid solutions for floats with more decimals (e.g. `ExactSumConstraint(1 / 3)` on a variable with value `1 / 3`, or `x <= y` with both `1 / 3`).
+- Fixed `VariableMinSumConstraint` and `VariableMaxSumConstraint` dropping valid solutions on floats while preprocessing (e.g. `a + b <= c` with 0.1, 0.2 and 0.3).
 - Fixed string constraints being parsed and added again on every solve, which slowed down repeated solves and prevented switching to or from `ParallelSolver(process_mode=True)`.
 - Fixed string constraints with `%`, function calls such as `min()` and `abs()`, and keywords such as `not` being compiled to sum or product constraints or raising a `ValueError`; these are now evaluated as written.
 - Fixed chained comparisons in string constraints being split incorrectly without whitespace (e.g. `3>=x>=y`) or with `!=` (e.g. `x != y != z` no longer requires `x != z`).
@@ -11,6 +16,7 @@ All notable changes to this code base will be documented in this file, for every
 - Fixed single-variable string constraints that are evaluated as a function raising a `NotImplementedError` with `ParallelSolver(process_mode=True)`.
 - Fixed `MaxProdConstraint`, `ExactProdConstraint`, `VariableExactSumConstraint` and the `Variable*ProdConstraint`s dropping valid solutions because of floating-point rounding, and `VariableMinProdConstraint` and `VariableMaxProdConstraint` not rounding the product like the other constraints.
 - Fixed the warning for `ParallelSolver` in thread mode being shown with free-threading instead of without.
+- Compute integer bounds for fixed-target sum constraints in a linear number of variable visits during preprocessing (#133).
 - Honor single-variable order in getSolutionsOrderedList (#131⁠)
 - Compute bounds for variable-target products without enumerating all endpoint combinations (#129).
 - Fixed string constraints such as `a + b - c == d`, `-a + b == c` and `a ** b == c` being compiled to variable sum or product constraints that ignore the `-` or `**` operator (#124).
