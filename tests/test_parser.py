@@ -294,8 +294,10 @@ def test_mapping_to_builtin_constraints():
     assert parse_restrictions(["4 - y >= x"], domains)[0][0]._maxsum == 4
     assert parse_restrictions(["x <= 7 // 2 + 2 ** 3 - 7 % 4 - 6 / 3"], domains)[0][0]._maxsum == 6
     assert 1 < parse_restrictions(["x > 1"], domains)[0][0]._minsum < 2
-    assert parse_restrictions(["x > 4000000"], {"x": [4000000, 4000001]})[0][0]._minsum == 4000001
-    assert isinstance(parse_restrictions(["x > 4000000"], {"x": [4000000.5, 4000001]})[0][0], str)
+    assert parse_restrictions(["x > 10**15"], {"x": [10**15, 10**15 + 1]})[0][0]._minsum == 10**15 + 1
+    assert parse_restrictions(["x < 10**15"], {"x": [10**15, 10**15 - 1]})[0][0]._maxsum == 10**15 - 1
+    assert isinstance(parse_restrictions(["x > inf"], {"x": [0.5], "inf": [float("inf")]})[0][0], str)
+    assert isinstance(parse_restrictions(["x > 1e400"], {"x": [0.5, 1]})[0][0], str)
 
 
 def test_restriction_that_is_not_an_expression():
@@ -308,7 +310,7 @@ def test_restriction_that_is_not_an_expression():
 
 
 def test_floats_are_rounded_in_function_restrictions():
-    """Restrictions that are not mapped to a built-in constraint compare floats at 10 decimals, as those do."""
+    """Restrictions that are not mapped to a built-in constraint compare floats at the same precision as those do."""
     def function_source(restriction: str, domains: dict) -> str:
         parsed = parse_restrictions([restriction], domains)
         assert len(parsed) == 1 and isinstance(parsed[0][0], str), parsed
@@ -355,3 +357,44 @@ def test_floats_are_rounded_in_function_restrictions():
         ("x * 1.0 == y or s == 'a'", {"x": [1], "y": [2], "s": ["a", "b"]}, [(1, 2, "a")]),
     ]:
         assert solutions(restriction, domains) == expected, restriction
+
+
+def test_precision_of_float_comparisons():
+    """Floats are compared at 14 significant digits and at most 12 decimals."""
+    from constraint.constraints import round_float, round_number
+    from constraint.parser import _next_distinct_number
+
+    for number, expected in [
+        (0.1 + 0.2, 0.3),
+        (1000000.1 + 0.2, 1000000.3),
+        (0.99999999999, 0.99999999999),
+        (0.9999999999999, 1.0),
+        (99.9999999999999, 100.0),
+        (1e-11, 1e-11),
+        (4e-13, 0.0),
+        (-0.1 - 0.2, -0.3),
+        (2.0**40, 2.0**40),
+        (123456789012345.6, 123456789012350.0),
+        (1e300 * 3, 3e300),
+        (float("inf"), float("inf")),
+    ]:
+        assert round_float(number) == expected, number
+    assert round_number(2**60 + 1) == 2**60 + 1 and round_number("a") == "a" and round_number(True) is True
+
+    for number, below, above in [
+        (0, -1e-12, 1e-12),
+        (0.3, 0.299999999999, 0.300000000001),
+        (1, 0.999999999999, 1.000000000001),
+        (100, 99.999999999999, 100.00000000001),
+        (-100, -100.00000000001, -99.999999999999),
+        (1000.0, 999.99999999999, 1000.0000000001),
+        (123456.7, 123456.69999999, 123456.70000001),
+    ]:
+        assert _next_distinct_number(number, False) == below, number
+        assert _next_distinct_number(number, True) == above, number
+        # the next number must be the closest one that is told apart
+        for upwards, neighbor in ((False, below), (True, above)):
+            halfway = (number + neighbor) / 2
+            assert round_float(halfway + (neighbor - number) * 0.4) == neighbor
+            assert round_float(number + (neighbor - number) * 0.4) == number
+    assert _next_distinct_number(float("inf"), True) == float("inf")

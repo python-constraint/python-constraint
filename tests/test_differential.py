@@ -83,8 +83,10 @@ def product_of(values):
 
 
 def rounded(value):
-    """Mirror the library's convention of rounding floats to 10 decimals before comparing them."""
-    return round(value, 10) if isinstance(value, float) else value
+    """Mirror the library's convention of rounding floats to 14 significant digits before comparing them."""
+    if not isinstance(value, float):
+        return value
+    return round(value, 12) if -100.0 < value < 100.0 else float(f"{value:.14g}")
 
 
 def brute_force(domains: dict, predicates: list) -> set:
@@ -627,21 +629,33 @@ FLOAT_FORMS = [
     ({"a": [2 / 3]}, f"a == {2 / 3!r}", f"1.0 * a == {2 / 3!r}", True),
     ({"a": [2 / 3]}, f"a >= {2 / 3!r}", f"1.0 * a >= {2 / 3!r}", True),
     ({"a": [2 / 3]}, f"a < {2 / 3!r}", f"1.0 * a < {2 / 3!r}", False),
-    ({"a": [1.00000000001], "b": [1.0]}, "a + b > 2", "1.0 * a + b > 2", False),
-    ({"a": [1.00000000001], "b": [1.0]}, "a + b == 2", "1.0 * a + b == 2", True),
-    ({"a": [0.99999999999]}, "a < 1", "1.0 * a < 1", False),
+    ({"a": [1.00000000001], "b": [1.0]}, "a + b > 2", "1.0 * a + b > 2", True),
+    ({"a": [1.00000000001], "b": [1.0]}, "a + b == 2", "1.0 * a + b == 2", False),
+    ({"a": [0.99999999999]}, "a < 1", "1.0 * a < 1", True),
+    ({"a": [0.9999999999999]}, "a < 1", "1.0 * a < 1", False),
     ({"a": [0.9999999]}, "a < 1", "1.0 * a < 1", True),
     ({"a": [1, 2], "b": [1.5]}, "a < b", "1.0 * a < b", None),
-    ({"a": [1]}, "a <= 0.99999999999", "1.0 * a <= 0.99999999999", True),
-    ({"a": [1]}, "a == 0.99999999999", "1.0 * a == 0.99999999999", True),
-    ({"a": [1], "b": [2]}, "a + b >= 3.00000000001", "1.0 * a + b >= 3.00000000001", True),
+    ({"a": [1]}, "a <= 0.9999999999999", "1.0 * a <= 0.9999999999999", True),
+    ({"a": [1]}, "a == 0.9999999999999", "1.0 * a == 0.9999999999999", True),
+    ({"a": [2.0**40]}, "a == 1099511627776", "1.0 * a == 1099511627776", True),
+    ({"a": [2**40], "b": [2.0**40]}, "a >= b", "1.0 * a >= b", True),
+    ({"a": [1000000.1], "b": [0.2]}, "a + b == 1000000.3", "1.0 * a + b == 1000000.3", True),
+    ({"a": [1000000.1], "b": [0.2], "c": [1000000.3]}, "a + b == c", "1.0 * a + b == c", True),
+    ({"a": [1000000.1], "b": [0.2], "c": [1000000.3]}, "a + b < c", "1.0 * a + b < c", False),
+    ({"a": [1e-11], "b": [2e-11]}, "a < b", "1.0 * a < b", True),
+    ({"a": [1e-11], "b": [1e-11], "c": [3e-11]}, "a + b < c", "1.0 * a + b < c", True),
+    ({"a": [1e-11], "b": [1e-11]}, "a + b > 0", "1.0 * a + b > 0", True),
+    ({"a": [123456.7], "b": [10.0]}, "a * b == 1234567", "1.0 * a * b == 1234567", True),
+    ({"a": [3e7], "b": [1 / 3]}, "a * b <= 1e7", "1.0 * a * b <= 1e7", True),
+    ({"a": [0.1], "b": [0.2], "c": [0.3]}, "a + b - c == 0", "1.0 * a + b - c == 0", True),
+    ({"a": [1], "b": [2]}, "a + b >= 3.0000000000001", "1.0 * a + b >= 3.0000000000001", True),
     ({"a": [0.1], "b": [0.2], "c": [0.3]}, "a + b >= c", "1.0 * a + b >= c", True),
 ]
 
 
 @pytest.mark.parametrize("domains, mapped, function, satisfied", FLOAT_FORMS)
 def test_float_comparisons_do_not_depend_on_the_form(domains: dict, mapped: str, function: str, satisfied):
-    """Floats are compared at 10 decimals, whether a restriction is mapped to a built-in constraint or not."""
+    """Floats are compared at the same precision, whether a restriction is mapped to a built-in constraint or not."""
     assert isinstance(compile_to_constraints([function], domains)[0][0], FunctionConstraint)
     solvers = dict(SOLVERS, **{"parallel-processes": lambda: ParallelSolver(process_mode=True)})
     results = {}
@@ -658,7 +672,7 @@ def test_float_comparisons_do_not_depend_on_the_form(domains: dict, mapped: str,
 
 
 def test_float_bounds_of_builtin_constraints_are_rounded():
-    """A built-in constraint must accept a float that equals its bound, also with more than 10 decimals."""
+    """A built-in constraint must accept a float that equals its bound, also with more digits than are compared."""
     for value in (1 / 3, 2 / 3, 0.1 + 0.2, 1e-11, 123456.123456789012):
         for constraint in (ExactSumConstraint, MinSumConstraint, MaxSumConstraint):
             for domains in ({"a": [value]}, {"a": [value], "b": [0.0]}, {"a": [0.0], "b": [value]}):

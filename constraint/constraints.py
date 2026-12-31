@@ -362,7 +362,7 @@ class ExactSumConstraint(Constraint):
         multipliers = self._multipliers
         exactsum = self._exactsum
         if isinstance(exactsum, float):
-            exactsum = round(exactsum, 10)
+            exactsum = round_float(exactsum)
         lower_bound = self._lower_bound
         upper_bound = self._upper_bound
         sum = 0
@@ -381,7 +381,7 @@ class ExactSumConstraint(Constraint):
                     if self._var_is_negative[variable]:
                         missing_negative = True
             if not missing and isinstance(sum, float):
-                sum = round(sum, 10)
+                sum = round_float(sum)
             if sum + min_sum_missing > upper_bound or sum + max_sum_missing < lower_bound:
                 return False
             if forwardcheck and missing and not missing_negative:
@@ -404,7 +404,7 @@ class ExactSumConstraint(Constraint):
                     if self._var_is_negative[variable]:
                         missing_negative = True
             if not missing and isinstance(sum, float):
-                sum = round(sum, 10)
+                sum = round_float(sum)
             if sum + min_sum_missing > upper_bound or sum + max_sum_missing < lower_bound:
                 return False
             if forwardcheck and missing and not missing_negative:
@@ -498,7 +498,7 @@ class VariableExactSumConstraint(Constraint):
 
         target_value = assignments[self.target_var]
         if isinstance(target_value, float):
-            target_value = round(target_value, 10)
+            target_value = round_float(target_value)
         sum_value = 0
         missing = False
 
@@ -518,7 +518,7 @@ class VariableExactSumConstraint(Constraint):
                     missing = True
 
         if isinstance(sum_value, float):
-            sum_value = round(sum_value, 10)
+            sum_value = round_float(sum_value)
 
         if missing:
             # Partial assignments: only check feasibility
@@ -607,7 +607,7 @@ class MinSumConstraint(Constraint):
         multipliers = self._multipliers
         minsum = self._minsum
         if isinstance(minsum, float):
-            minsum = round(minsum, 10)
+            minsum = round_float(minsum)
         sum = 0
         missing = False
         max_sum_missing = 0
@@ -627,7 +627,7 @@ class MinSumConstraint(Constraint):
                     missing = True
 
         if not missing and isinstance(sum, float):
-            sum = round(sum, 10)
+            sum = round_float(sum)
         if sum + max_sum_missing < self._lower_bound:
             return False
         return sum >= minsum or missing
@@ -695,7 +695,7 @@ class VariableMinSumConstraint(Constraint):
 
         target_value = assignments[self.target_var]
         if isinstance(target_value, float):
-            target_value = round(target_value, 10)
+            target_value = round_float(target_value)
         sum_value = 0
 
         if multipliers:
@@ -712,7 +712,7 @@ class VariableMinSumConstraint(Constraint):
                     sum_value += max(domains[var])  # use max value if not assigned
 
         if isinstance(sum_value, float):
-            sum_value = round(sum_value, 10)
+            sum_value = round_float(sum_value)
 
         return sum_value >= target_value
 
@@ -787,7 +787,7 @@ class MaxSumConstraint(Constraint):
                     if self._var_is_negative[variable]:
                         missing_negative = True
             if not missing and isinstance(sum, float):
-                sum = round(sum, 10)
+                sum = round_float(sum)
             if sum + min_sum_missing > upper_bound:
                 return False
             if forwardcheck and missing and not missing_negative:
@@ -809,7 +809,7 @@ class MaxSumConstraint(Constraint):
                     if self._var_is_negative[variable]:
                         missing_negative = True
             if not missing and isinstance(sum, float):
-                sum = round(sum, 10)
+                sum = round_float(sum)
             if sum + min_sum_missing > upper_bound:
                 return False
             if forwardcheck and missing and not missing_negative:
@@ -825,7 +825,7 @@ class MaxSumConstraint(Constraint):
             return True
         maxsum = self._maxsum
         if isinstance(maxsum, float):
-            maxsum = round(maxsum, 10)
+            maxsum = round_float(maxsum)
         return sum <= maxsum
 
 
@@ -892,7 +892,7 @@ class VariableMaxSumConstraint(Constraint):
 
         target_value = assignments[self.target_var]
         if isinstance(target_value, float):
-            target_value = round(target_value, 10)
+            target_value = round_float(target_value)
         sum_value = 0
 
         if multipliers:
@@ -909,7 +909,7 @@ class VariableMaxSumConstraint(Constraint):
                     sum_value += min(domains[var])  # use min value if not assigned
 
         if isinstance(sum_value, float):
-            sum_value = round(sum_value, 10)
+            sum_value = round_float(sum_value)
 
         return sum_value <= target_value
 
@@ -942,7 +942,7 @@ class ExactProdConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
-        self._tolerance = rounding_tolerance(variables, domains, (self._exactprod,))
+        self._tolerance = product_rounding_tolerance(variables, domains, (self._exactprod,))
 
         # check if there are any values less than 1 in the associated variables
         self._variable_contains_lt1: list[bool] = list()
@@ -972,7 +972,7 @@ class ExactProdConstraint(Constraint):
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):    # noqa: D102
         exactprod = self._exactprod
         if isinstance(exactprod, float):
-            exactprod = round(exactprod, 10)
+            exactprod = round_float(exactprod)
         prod = 1
         missing = False
         missing_lt1 = []
@@ -988,7 +988,7 @@ class ExactProdConstraint(Constraint):
                 if contains_lt1:
                     missing_lt1.append(variable)
         if isinstance(prod, float):
-            prod = round(prod, 10)
+            prod = round_float(prod)
         if (not missing and prod != exactprod) or (not missing_lt1 and prod >= 0 and prod > exactprod):
             return False
         # A candidate can only be pruned when every other missing factor is at least one.
@@ -996,7 +996,7 @@ class ExactProdConstraint(Constraint):
             # only complete products are rounded, so the pruning needs a margin when floats are involved
             tolerance = self._tolerance
             if tolerance is None:
-                tolerance = rounding_tolerance(variables, domains, (exactprod,))
+                tolerance = product_rounding_tolerance(variables, domains, (exactprod,))
             upper_bound = exactprod + tolerance
             for variable in variables:
                 if variable not in assignments and (not missing_lt1 or missing_lt1 == [variable]):
@@ -1051,7 +1051,7 @@ class VariableExactProdConstraint(Constraint):
         """Return the margin for pruning, as only complete products are rounded before comparing."""
         if self._tolerance is not None:
             return self._tolerance
-        return rounding_tolerance([v for v in (self.target_var, *self.product_vars) if v in domains], domains, ())
+        return product_rounding_tolerance([v for v in (self.target_var, *self.product_vars) if v in domains], domains)
 
     def _get_product_bounds(self, domain_dict, exclude_var=None):
         """Return min and max product of domains of product_vars (excluding `exclude_var` if given)."""
@@ -1065,7 +1065,7 @@ class VariableExactProdConstraint(Constraint):
         if any(not domains[variable] for variable in variables):
             return
 
-        self._tolerance = tolerance = rounding_tolerance([self.target_var, *self.product_vars], domains, ())
+        self._tolerance = tolerance = product_rounding_tolerance([self.target_var, *self.product_vars], domains)
         target_domain = domains[self.target_var]
         target_min = min(target_domain) - tolerance
         target_max = max(target_domain) + tolerance
@@ -1084,7 +1084,7 @@ class VariableExactProdConstraint(Constraint):
 
         target_value = assignments[self.target_var]
         if isinstance(target_value, float):
-            target_value = round(target_value, 10)
+            target_value = round_float(target_value)
         assigned_product = 1
         unassigned_vars = []
 
@@ -1095,7 +1095,7 @@ class VariableExactProdConstraint(Constraint):
                 unassigned_vars.append(var)
 
         if isinstance(assigned_product, float):
-            assigned_product = round(assigned_product, 10)
+            assigned_product = round_float(assigned_product)
 
         if not unassigned_vars:
             return assigned_product == target_value
@@ -1154,12 +1154,12 @@ class MinProdConstraint(Constraint):
         # with each variable assigned, sum the values
         minprod = self._minprod
         if isinstance(minprod, float):
-            minprod = round(minprod, 10)
+            minprod = round_float(minprod)
         prod = 1
         for variable in variables:
             prod *= assignments[variable]
         if isinstance(prod, float):
-            prod = round(prod, 10)
+            prod = round_float(prod)
         return prod >= minprod
 
 
@@ -1188,7 +1188,7 @@ class VariableMinProdConstraint(Constraint):
     def _get_tolerance(self, domains):
         if self._tolerance is not None:
             return self._tolerance
-        return rounding_tolerance([v for v in (self.target_var, *self.product_vars) if v in domains], domains, ())
+        return product_rounding_tolerance([v for v in (self.target_var, *self.product_vars) if v in domains], domains)
 
     def _get_product_bounds(self, domain_dict, exclude_var=None):
         return _product_bounds(
@@ -1200,7 +1200,7 @@ class VariableMinProdConstraint(Constraint):
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
         if any(not domains[variable] for variable in variables):
             return
-        self._tolerance = tolerance = rounding_tolerance([self.target_var, *self.product_vars], domains, ())
+        self._tolerance = tolerance = product_rounding_tolerance([self.target_var, *self.product_vars], domains)
         target_dom = domains[self.target_var]
         t_min = min(target_dom) - tolerance
 
@@ -1218,7 +1218,7 @@ class VariableMinProdConstraint(Constraint):
 
         target_value = assignments[self.target_var]
         if isinstance(target_value, float):
-            target_value = round(target_value, 10)
+            target_value = round_float(target_value)
         assigned_prod = 1
         unassigned = []
 
@@ -1230,7 +1230,7 @@ class VariableMinProdConstraint(Constraint):
 
         if not unassigned:
             if isinstance(assigned_prod, float):
-                assigned_prod = round(assigned_prod, 10)
+                assigned_prod = round_float(assigned_prod)
             return assigned_prod >= target_value
 
         # only complete products are rounded, so the pruning needs a margin when floats are involved
@@ -1284,7 +1284,7 @@ class MaxProdConstraint(Constraint):
 
     def preProcess(self, variables: Sequence, domains: dict, constraints: list[tuple], vconstraints: dict): # noqa: D102
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
-        self._tolerance = rounding_tolerance(variables, domains, (self._maxprod,))
+        self._tolerance = product_rounding_tolerance(variables, domains, (self._maxprod,))
 
         # check if there are any values less than 1 in the associated variables
         self._variable_contains_lt1: list[bool] = list()
@@ -1314,7 +1314,7 @@ class MaxProdConstraint(Constraint):
     def __call__(self, variables: Sequence, domains: dict, assignments: dict, forwardcheck=False):    # noqa: D102
         maxprod = self._maxprod
         if isinstance(maxprod, float):
-            maxprod = round(maxprod, 10)
+            maxprod = round_float(maxprod)
         prod = 1
         missing = False
         missing_lt1 = []
@@ -1330,7 +1330,7 @@ class MaxProdConstraint(Constraint):
                 if contains_lt1:
                     missing_lt1.append(variable)
         if isinstance(prod, float):
-            prod = round(prod, 10)
+            prod = round_float(prod)
         if (not missing or (not missing_lt1 and prod >= 0)) and prod > maxprod:
             return False
         # A candidate can only be pruned when every other missing factor is at least one.
@@ -1338,7 +1338,7 @@ class MaxProdConstraint(Constraint):
             # only complete products are rounded, so the pruning needs a margin when floats are involved
             tolerance = self._tolerance
             if tolerance is None:
-                tolerance = rounding_tolerance(variables, domains, (maxprod,))
+                tolerance = product_rounding_tolerance(variables, domains, (maxprod,))
             upper_bound = maxprod + tolerance
             for variable in variables:
                 if variable not in assignments and (not missing_lt1 or missing_lt1 == [variable]):
@@ -1376,7 +1376,7 @@ class VariableMaxProdConstraint(Constraint):
     def _get_tolerance(self, domains):
         if self._tolerance is not None:
             return self._tolerance
-        return rounding_tolerance([v for v in (self.target_var, *self.product_vars) if v in domains], domains, ())
+        return product_rounding_tolerance([v for v in (self.target_var, *self.product_vars) if v in domains], domains)
 
     def _get_product_bounds(self, domain_dict, exclude_var=None):
         return _product_bounds(
@@ -1388,7 +1388,7 @@ class VariableMaxProdConstraint(Constraint):
         Constraint.preProcess(self, variables, domains, constraints, vconstraints)
         if any(not domains[variable] for variable in variables):
             return
-        self._tolerance = tolerance = rounding_tolerance([self.target_var, *self.product_vars], domains, ())
+        self._tolerance = tolerance = product_rounding_tolerance([self.target_var, *self.product_vars], domains)
         target_dom = domains[self.target_var]
         t_max = max(target_dom) + tolerance
 
@@ -1406,7 +1406,7 @@ class VariableMaxProdConstraint(Constraint):
 
         target_value = assignments[self.target_var]
         if isinstance(target_value, float):
-            target_value = round(target_value, 10)
+            target_value = round_float(target_value)
         assigned_prod = 1
         unassigned = []
 
@@ -1418,7 +1418,7 @@ class VariableMaxProdConstraint(Constraint):
 
         if not unassigned:
             if isinstance(assigned_prod, float):
-                assigned_prod = round(assigned_prod, 10)
+                assigned_prod = round_float(assigned_prod)
             return assigned_prod <= target_value
 
         # only complete products are rounded, so the pruning needs a margin when floats are involved
@@ -1639,14 +1639,47 @@ class SomeNotInSetConstraint(Constraint):
 # Utility functions
 
 def rounding_tolerance(variables: Sequence, domains: dict, multipliers: Sequence) -> int | float:
-    """Margin for pruning on sums of floats, as only complete sums are rounded (to 10 decimals) before comparing."""
+    """Margin for pruning on sums of floats, as only complete sums are rounded (see `round_float`) before comparing.
+
+    The margin scales with the largest sum that is possible, as large floats are rounded to significant digits.
+    """
     number_lists = (multipliers, *(domains[variable] for variable in variables))
-    return 2e-10 if any(isinstance(number, float) for values in number_lists for number in values) else 0
+    if not any(isinstance(number, float) for values in number_lists for number in values):
+        return 0
+    largest_multiplier = max((abs(multiplier) for multiplier in multipliers), default=1)
+    largest_sum = sum(max((abs(value) for value in domains[variable]), default=0) for variable in variables)
+    return 2e-13 * max(10.0, largest_sum * max(1, largest_multiplier))
+
+
+def product_rounding_tolerance(variables: Sequence, domains: dict, numbers: Sequence = ()) -> int | float:
+    """Margin for pruning on products of floats, as only complete products are rounded before comparing.
+
+    The margin scales with the largest product that is possible and with the given numbers.
+    """
+    number_lists = (numbers, *(domains[variable] for variable in variables))
+    if not any(isinstance(number, float) for values in number_lists for number in values):
+        return 0
+    largest = max((abs(number) for number in numbers), default=1.0)
+    largest_product = 1.0
+    for variable in variables:
+        largest_product *= max(1.0, max((abs(value) for value in domains[variable]), default=0))
+    return 2e-13 * max(10.0, largest, largest_product)
+
+
+def round_float(number: float) -> float:
+    """Round a float to the precision at which numbers are compared: 14 significant digits and at most 12 decimals.
+
+    This absorbs the representation error of floats at any magnitude, e.g. in `0.1 + 0.2 == 0.3`, while floats that
+    hold a whole number of up to 14 digits stay equal to the integer.
+    """
+    if -100.0 < number < 100.0:
+        return round(number, 12)
+    return float(f"{number:.14g}")
 
 
 def round_number(number):
-    """Round a float to the 10 decimals at which numbers are compared, other values are returned as they are."""
-    return round(number, 10) if isinstance(number, float) else number
+    """Round a float to the precision at which numbers are compared, other values are returned as they are."""
+    return round_float(number) if isinstance(number, float) else number
 
 
 def _sums_without_each(variables: Sequence, values: dict) -> dict:
