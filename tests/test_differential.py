@@ -439,6 +439,24 @@ STRING_CASES: list[tuple[str, dict, list[str]]] = [
     ("chain-in-logic", D_POS, ["1<x<4 and y<=z"]),
     ("chain-nested", D_POS, ["(x < y) == (y < z)"]),
     ("chain-single-variable", D_POS, ["1 < x < 4"]),
+    # forms that are rewritten before being mapped to a built-in constraint, and forms close to these
+    ("moved-number", D_SIGNED, ["x - 1 >= 0"]),
+    ("moved-numbers", D_SIGNED, ["x + y - 1 <= 2 + 1"]),
+    ("moved-parameter", D_SIGNED, ["1 - y >= x"]),
+    ("moved-parameter-var", D_SIGNED, ["z - y <= x"]),
+    ("moved-strict", D_SIGNED, ["1 - y > x"]),
+    ("constant-expression", D_POS, ["x * y <= 2 * 3 - 1"]),
+    ("brackets-right-product", D_POS, ["x * (y * z) <= 8"]),
+    ("brackets-right-sum", D_SIGNED, ["x - (y - z) == 1"]),
+    ("repeated-variable-sum-min", D_FLOAT, ["x + x >= z"]),
+    ("repeated-variable-prod-min", D_SIGNED, ["y * y >= x"]),
+    ("repeated-target", D_ZERO, ["x == x + y"]),
+    ("repeated-target-prod", D_SIGNED, ["x * y >= x"]),
+    ("cancelling-variable", D_SIGNED, ["x + y - x <= 1"]),
+    ("multiplier", D_SIGNED, ["2 * x - y <= z"]),
+    ("no-variables-true", D_ZERO, ["1 < 2"]),
+    ("no-variables-false", D_ZERO, ["1 > 2"]),
+    ("no-variables-in-chain", D_ZERO, ["x <= 1 < 2"]),
 ]
 
 # case id -> reason. Add an entry to mark a case as a strict expected failure.

@@ -222,3 +222,85 @@ def test_variable_constraints_with_unsupported_operators():
         }
         actual = {tuple(solution[name] for name in names) for solution in problem.getSolutions()}
         assert actual == expected, restriction
+
+
+def test_mapping_to_builtin_constraints():
+    """Check which constraint each form of restriction is mapped to, and the parameters it applies to."""
+    domains = {"x": [1, 2, 3], "y": [1, 2, 3], "z": [1, 2, 3]}
+    function = "function"
+    cases = [
+        # a sum or product of parameters compared to a number
+        ("x <= 2", ["MaxSumConstraint"], [["x"]]),
+        ("2 <= x", ["MinSumConstraint"], [["x"]]),
+        ("(x) == 2", ["ExactSumConstraint"], [["x"]]),
+        ("x + y + z >= 4", ["MinSumConstraint"], [["x", "y", "z"]]),
+        ("(x + y) <= 2 + 3", ["MaxSumConstraint"], [["x", "y"]]),
+        ("x * y * z == 6", ["ExactProdConstraint"], [["x", "y", "z"]]),
+        ("4 >= y * (x)", ["MaxProdConstraint"], [["y", "x"]]),
+        ("2 * 3 <= x * y", ["MinProdConstraint"], [["x", "y"]]),
+        ("x <= 7 // 2 + 2 ** 3 - 7 % 4 - 6 / 3", ["MaxSumConstraint"], [["x"]]),
+        ("x <= -(-2)", ["MaxSumConstraint"], [["x"]]),
+        ("x <= 1 / 0", [function], [["x"]]),
+        ("x <= 2 ** 10000", [function], [["x"]]),
+        ("x <= (-8) ** 0.5", [function], [["x"]]),
+        # numbers and subtracted parameters are moved to the other side
+        ("x - 1 >= 1", ["MinSumConstraint"], [["x"]]),
+        ("x + y - 1 <= 3", ["MaxSumConstraint"], [["x", "y"]]),
+        ("4 - y >= x", ["MaxSumConstraint"], [["y", "x"]]),
+        # a sum or product of parameters compared to another parameter
+        ("x + y == z", ["VariableExactSumConstraint"], [["x", "y", "z"]]),
+        ("z >= x + y", ["VariableMaxSumConstraint"], [["z", "x", "y"]]),
+        ("x <= y", ["VariableMinSumConstraint"], [["x", "y"]]),
+        ("z - y == x", ["VariableExactSumConstraint"], [["z", "y", "x"]]),
+        ("x * y <= z", ["VariableMaxProdConstraint"], [["x", "y", "z"]]),
+        ("z == x * y", ["VariableExactProdConstraint"], [["z", "x", "y"]]),
+        # chained comparisons are split
+        ("1 <= x * y < 4", ["MinProdConstraint", "MaxProdConstraint"], [["x", "y"], ["x", "y"]]),
+        ("1<x<=y", ["MinSumConstraint", "VariableMinSumConstraint"], [["x"], ["x", "y"]]),
+        ("x != y != z", [function, function], [["x", "y"], ["y", "z"]]),
+        # equality of all parameters
+        ("x == y == z", ["AllEqualConstraint"], [["x", "y", "z"]]),
+        # anything else is evaluated as a function of the parameters involved
+        ("x != y", [function], [["x", "y"]]),
+        ("x + y < z", [function], [["x", "y", "z"]]),
+        ("x + x <= z", [function], [["x", "z"]]),
+        ("x * x <= z", [function], [["x", "z"]]),
+        ("x + y <= z + 1", [function], [["x", "y", "z"]]),
+        ("x - y <= 1", [function], [["x", "y"]]),
+        ("2 * x <= y", [function], [["x", "y"]]),
+        ("-x <= y", [function], [["x", "y"]]),
+        ("x % 2 == 0", [function], [["x"]]),
+        ("abs(x - y) <= 1", [function], [["x", "y"]]),
+        ("x <= y or y <= z", [function], [["x", "y", "z"]]),
+        ("x == y and y == z", [function], [["x", "y", "z"]]),
+        ("unknown + x <= y", [function], [["x", "y"]]),
+        ("1 < 2", [function], [[]]),
+    ]
+    for restriction, expected_types, expected_params in cases:
+        parsed = parse_restrictions([restriction], domains)
+        types = [function if isinstance(constraint, str) else type(constraint).__name__ for constraint, _ in parsed]
+        assert types == expected_types, restriction
+        assert [params for _, params in parsed] == expected_params, restriction
+
+    # all different and all equal apply when every parameter is involved, also for values that are not numbers
+    text_domains = {"s": ["a", "b"], "t": ["a", "c"]}
+    assert type(parse_restrictions(["s != t"], text_domains)[0][0]).__name__ == "AllDifferentConstraint"
+    assert type(parse_restrictions(["s == t"], text_domains)[0][0]).__name__ == "AllEqualConstraint"
+    assert isinstance(parse_restrictions(["s + t == 'ab'"], text_domains)[0][0], str)
+
+    # the number of a built-in constraint is the number in the restriction, with strict comparisons kept exclusive
+    assert parse_restrictions(["x + y - 1 <= 3"], domains)[0][0]._maxsum == 4
+    assert parse_restrictions(["4 - y >= x"], domains)[0][0]._maxsum == 4
+    assert parse_restrictions(["x <= 7 // 2 + 2 ** 3 - 7 % 4 - 6 / 3"], domains)[0][0]._maxsum == 6
+    assert 1 < parse_restrictions(["x > 1"], domains)[0][0]._minsum < 2
+    assert parse_restrictions(["x > 20000"], {"x": [20000, 20001]})[0][0]._minsum == 20001
+    assert isinstance(parse_restrictions(["x > 20000"], {"x": [20000.5, 20001]})[0][0], str)
+
+
+def test_restriction_that_is_not_an_expression():
+    """A restriction that is not valid Python is reported when it is compiled."""
+    import pytest
+
+    assert isinstance(parse_restrictions(["x <=> y"], {"x": [1], "y": [1]})[0][0], str)
+    with pytest.raises(SyntaxError):
+        compile_to_constraints(["x <=> y"], {"x": [1], "y": [1]})
