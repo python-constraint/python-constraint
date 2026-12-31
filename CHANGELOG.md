@@ -3,6 +3,7 @@
 All notable changes to this code base will be documented in this file, for every released major and minor version. For all versions, see [releases](https://github.com/python-constraint/python-constraint/releases). 
 
 ### Unreleased
+- Compute integer bounds for fixed-target sum constraints in a linear number of variable visits during preprocessing.
 - Fixed string constraints being parsed and added again on every solve, which slowed down repeated solves and prevented switching to or from `ParallelSolver(process_mode=True)`.
 - Fixed string constraints with `%`, function calls such as `min()` and `abs()`, and keywords such as `not` being compiled to sum or product constraints or raising a `ValueError`; these are now evaluated as written.
 - Fixed chained comparisons in string constraints being split incorrectly without whitespace (e.g. `3>=x>=y`) or with `!=` (e.g. `x != y != z` no longer requires `x != z`).
