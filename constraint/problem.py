@@ -112,6 +112,8 @@ class Problem:
             domain = Domain(domain)
         if not domain:
             raise ValueError("Domain is empty")
+        # values that were hidden in a given Domain are part of it, make them visible so that every solve sees them
+        domain.resetState()
         self._variables[variable] = domain
 
     def addVariables(self, variables: Sequence, domain):
@@ -286,7 +288,9 @@ class Problem:
         )
 
     def _getArgs(self, picklable=False):
-        domains = self._variables.copy()
+        # Each solve works on its own copy of the domains: preprocessing removes values from them and the solvers
+        # hide values in them while searching, neither of which may affect the problem or another solve.
+        domains = {variable: copy.copy(domain) for variable, domain in self._variables.items()}
         allvariables = domains.keys()
         constraints: list[tuple[Constraint, list]] = []
 

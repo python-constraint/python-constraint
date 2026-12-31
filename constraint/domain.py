@@ -73,6 +73,15 @@ class Domain(list):
         self._hidden = []
         self._states = []
 
+    def __copy__(self):
+        """Return an independent copy: hiding or restoring values in the copy does not affect this domain."""
+        domain = self.__class__.__new__(self.__class__)
+        domain.__dict__.update(self.__dict__)
+        list.extend(domain, self)
+        domain._hidden = self._hidden[:]
+        domain._states = self._states[:]
+        return domain
+
     def resetState(self):
         """Reset to the original domain state, including all possible values."""
         self.extend(self._hidden)
