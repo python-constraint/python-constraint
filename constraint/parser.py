@@ -1,6 +1,7 @@
 """Module containing the code for parsing string constraints."""
 
 import ast
+import math
 import re
 from types import FunctionType
 
@@ -27,13 +28,13 @@ from constraint.constraints import (
     VariableMaxSumConstraint,
     VariableMinProdConstraint,
     VariableMinSumConstraint,
+    round_float,
+    round_number,
 )
 
 
 # comparison operators that can be mapped to the built-in numeric constraints
 _NUMERIC_COMPARATORS = (ast.Eq, ast.LtE, ast.GtE, ast.Lt, ast.Gt)
-# offset used to map '>' to '>=' and '<' to '<='
-_STRICT_OFFSET = 1e-10
 
 
 def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple[Constraint | str, list[str]]]:
@@ -70,7 +71,7 @@ def parse_restrictions(restrictions: list[str], tune_params: dict) -> list[tuple
                 finalized_constraint = _to_equality_constraint(part, params_used, tune_params)
             if finalized_constraint is None:
                 # we must turn it into a general function that only takes its relevant parameters
-                # floats are compared at the same number of decimals as the built-in constraints do
+                # floats are compared at the same precision as the built-in constraints do
                 source = _round_compared_floats(part, source, tune_params)
                 finalized_constraint = _to_function_source(source, params_used)
             parsed_restrictions.append((finalized_constraint, params_used))
@@ -111,7 +112,7 @@ def _may_be_float(expression: ast.expr, tune_params: dict) -> bool:
 
 
 def _round_compared_floats(expression: ast.expr, source: str, tune_params: dict) -> str:
-    """Returns the source of the restriction in which floats are rounded to 10 decimals before they are compared.
+    """Returns the source of the restriction in which floats are rounded before they are compared.
 
     This is what the built-in constraints do, so that a restriction gives the same result whether or not it can be
     mapped to a built-in constraint. The source is returned as it is if no floats can be involved in a comparison.
@@ -128,29 +129,19 @@ def _round_compared_floats(expression: ast.expr, source: str, tune_params: dict)
                 continue
             if isinstance(operand, ast.Constant):
                 # a number in the restriction can be rounded right away
-                rounded_comparisons.append((comparison, index, ast.Constant(value=round(operand.value, 10))))
+                rounded_comparisons.append((comparison, index, ast.Constant(value=round_float(operand.value))))
                 continue
             name = f"_{len(rounded_comparisons)}"
             while name in used_names:
                 name = "_" + name
             used_names.add(name)
-            # (round(_0, 10) if isinstance((_0 := operand), float) else _0)
-            rounded = ast.IfExp(
-                test=ast.Call(
-                    func=ast.Name(id="isinstance", ctx=ast.Load()),
-                    args=[
-                        ast.NamedExpr(target=ast.Name(id=name, ctx=ast.Store()), value=operand),
-                        ast.Name(id="float", ctx=ast.Load()),
-                    ],
-                    keywords=[],
-                ),
-                body=ast.Call(
-                    func=ast.Name(id="round", ctx=ast.Load()),
-                    args=[ast.Name(id=name, ctx=ast.Load()), ast.Constant(value=10)],
-                    keywords=[],
-                ),
-                orelse=ast.Name(id=name, ctx=ast.Load()),
-            )
+            # the rounding of constraints.round_float is written out, so that the source only needs the builtins
+            rounded = ast.parse(
+                f"{name} if not isinstance(({name} := 0), float) else "
+                f"round({name}, 12) if -100.0 < {name} < 100.0 else float(f'{{{name}:.14g}}')",
+                mode="eval",
+            ).body
+            rounded.test.operand.args[0].value = operand
             rounded_comparisons.append((comparison, index, rounded))
 
     if len(rounded_comparisons) == 0:
@@ -317,23 +308,45 @@ def _to_numeric_constraint(expression: ast.expr, params: list[str], tune_params:
     return _to_fixed_constraint(variables, comparator, number, len(subtracted) == 0, False, tune_params)
 
 
+def _next_distinct_number(number: int | float, upwards: bool) -> int | float:
+    """Returns the closest number above or below the given number that is told apart from it when comparing.
+
+    Floats are rounded to 14 significant digits and at most 12 decimals before they are compared (see `round_float`),
+    so this is the next number at that precision. It is used to map '>' to '>=' and '<' to '<='.
+    """
+    number = round_number(number)
+    magnitude = abs(number)
+    try:
+        step = 1e-12 if magnitude < 100 else 10.0 ** (math.floor(math.log10(magnitude)) - 13)
+    except (OverflowError, ValueError):
+        return number
+    # the numbers are ten times as close to each other on the side of a power of ten that is towards zero
+    for distance in (step / 10, step):
+        candidate = round_float(number + distance if upwards else number - distance)
+        if candidate != number:
+            return candidate
+    return number
+
+
 def _to_fixed_constraint(
     variables: list[str], comparator: type, number: int | float, variables_on_left: bool, is_product: bool,
     tune_params: dict,
 ) -> MinSumConstraint | ExactSumConstraint | MaxSumConstraint | MinProdConstraint | ExactProdConstraint | MaxProdConstraint | None:  # noqa: E501
     """Converts a comparison between a sum or product of parameters and a number to a built-in constraint."""
     if comparator in (ast.Lt, ast.Gt):
-        # we can map '>' to '>=' and '<' to '<=' by adding a tiny offset to the number
+        # we can map '>' to '>=' and '<' to '<=' by moving the number to the next one that is told apart from it
         # (x < 2) == (x <= 2-offset), (2 < x) == (2+offset <= x), (x > 2) == (x >= 2+offset), (2 > x) == (2-offset >= x)
         upwards = (comparator is ast.Gt) == variables_on_left
         exclusive_bound = number
-        number = exclusive_bound + _STRICT_OFFSET if upwards else exclusive_bound - _STRICT_OFFSET
-        if number == exclusive_bound:
-            # the offset is lost in rounding for large numbers, which would make the comparison inclusive
-            if not all(type(v) is int for v in (exclusive_bound, *(v for p in variables for v in tune_params[p]))):
-                return None
-            # with only integers, the next integer is the exact inclusive bound
-            number = exclusive_bound + 1 if upwards else exclusive_bound - 1
+        number = _next_distinct_number(exclusive_bound, upwards)
+        if all(type(v) is int for v in (exclusive_bound, *(v for p in variables for v in tune_params[p]))):
+            # integers are compared exactly, so for large numbers the next integer is the inclusive bound
+            if abs(number - exclusive_bound) >= 1:
+                number = exclusive_bound + 1 if upwards else exclusive_bound - 1
+        elif number == round_number(exclusive_bound) or abs(exclusive_bound) >= 1e14:
+            # there is no next number, which would make the comparison inclusive,
+            # or integers and floats that are compared differently can not be told apart by a single bound
+            return None
 
     # if there are restrictions with a single variable, it will be used to prune the domain at the start
     if comparator is ast.Eq:
