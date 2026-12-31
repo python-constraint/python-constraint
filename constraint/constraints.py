@@ -365,10 +365,12 @@ class ExactSumConstraint(Constraint):
         self._var_max = { variable: (min if multiplier < 0 else max)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
 
         # preprocess the domains to remove values that cannot contribute to the exact sum
+        min_without = _sums_without_each(variables, self._var_min)
+        max_without = _sums_without_each(variables, self._var_max)
         for variable, multiplier in zip(variables, multipliers):
             domain = domains[variable]
-            other_vars_min = sum_other_vars(variables, variable, self._var_min)
-            other_vars_max = sum_other_vars(variables, variable, self._var_max)
+            other_vars_min = min_without[variable]
+            other_vars_max = max_without[variable]
             for value in domain[:]:
                 if value * multiplier + other_vars_min > upper_bound:
                     domain.remove(value)
@@ -614,9 +616,10 @@ class MinSumConstraint(Constraint):
         self._var_max = { variable: (min if multiplier < 0 else max)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
 
         # preprocess the domains to remove values that cannot contribute to the minimum sum
+        max_without = _sums_without_each(variables, self._var_max)
         for variable, multiplier in zip(variables, multipliers):
             domain = domains[variable]
-            others_max = sum_other_vars(variables, variable, self._var_max)
+            others_max = max_without[variable]
             for value in domain[:]:
                 if value * multiplier + others_max < lower_bound:
                     domain.remove(value) 
@@ -779,9 +782,10 @@ class MaxSumConstraint(Constraint):
         self._var_min = { variable: (max if multiplier < 0 else min)(domains[variable]) * multiplier for variable, multiplier in zip(variables, multipliers) }   # noqa: E501
         
         # preprocess the domains to remove values that cannot contribute to the sum
+        min_without = _sums_without_each(variables, self._var_min)
         for variable, multiplier in zip(variables, multipliers):
             domain = domains[variable]
-            other_vars_min = sum_other_vars(variables, variable, self._var_min)
+            other_vars_min = min_without[variable]
             for value in domain[:]:
                 if value * multiplier + other_vars_min > upper_bound:
                     domain.remove(value)
@@ -1709,6 +1713,14 @@ def round_float(number: float) -> float:
 def round_number(number):
     """Round a float to the precision at which numbers are compared, other values are returned as they are."""
     return round_float(number) if isinstance(number, float) else number
+
+
+def _sums_without_each(variables: Sequence, values: dict) -> dict:
+    """Compute bounds excluding each variable, preserving the summation order for floats."""
+    if len(values) == len(variables) and all(type(value) is int for value in values.values()):
+        total = sum(values.values())
+        return {variable: total - value for variable, value in values.items()}
+    return {variable: sum_other_vars(variables, variable, values) for variable in variables}
 
 
 def sum_other_vars(variables: Sequence, variable, values: dict):
