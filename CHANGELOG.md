@@ -17,6 +17,7 @@ All notable changes to this code base will be documented in this file, for every
 - Fixed single-variable string constraints that are evaluated as a function raising a `NotImplementedError` with `ParallelSolver(process_mode=True)`.
 - Fixed `MaxProdConstraint`, `ExactProdConstraint`, `VariableExactSumConstraint` and the `Variable*ProdConstraint`s dropping valid solutions because of floating-point rounding, and `VariableMinProdConstraint` and `VariableMaxProdConstraint` not rounding the product like the other constraints.
 - Fixed the warning for `ParallelSolver` in thread mode being shown with free-threading instead of without.
+- Compute integer bounds for fixed-target sum constraints in a linear number of variable visits during preprocessing (#133).
 - Honor single-variable order in getSolutionsOrderedList (#131⁠)
 - Compute bounds for variable-target products without enumerating all endpoint combinations (#129).
 - Fixed string constraints such as `a + b - c == d`, `-a + b == c` and `a ** b == c` being compiled to variable sum or product constraints that ignore the `-` or `**` operator (#124).
